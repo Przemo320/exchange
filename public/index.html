@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#121212">
+  <title>Exchange Rates · Serwer kursów</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <nav class="bar">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">FX</span>
+        Exchange Rates Server
+      </a>
+      <a class="pill current" href="/">Status</a>
+      <a class="pill" href="/api/rates">API Kursy</a>
+      <a class="pill" href="/api/alerts">Alerty</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="page-head">
+      <div>
+        <div class="eyebrow">passionateprogrammers · API</div>
+        <h1>Kursy walut i alerty</h1>
+        <p class="muted">Serwer pobiera kursy co 1 godzinę z darmowego źródła i wykrywa duże wahania po stronie serwera.</p>
+      </div>
+      <div class="status-pill" id="serverStatus">Łączenie…</div>
+    </section>
+
+    <section class="stats-grid" aria-label="Parametry serwera">
+      <article class="card stat">
+        <span class="eyebrow">Źródło</span>
+        <strong id="sourceVal">—</strong>
+      </article>
+      <article class="card stat">
+        <span class="eyebrow">Waluty</span>
+        <strong id="countVal">—</strong>
+      </article>
+      <article class="card stat">
+        <span class="eyebrow">Próg alertu</span>
+        <strong id="thresholdVal">—</strong>
+      </article>
+      <article class="card stat">
+        <span class="eyebrow">Push FCM</span>
+        <strong id="fcmVal">—</strong>
+      </article>
+    </section>
+
+    <section class="layout-grid">
+      <article class="card">
+        <div class="section-head">
+          <h2>Aktualne kursy (baza PLN)</h2>
+          <span class="muted" id="dateVal">—</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Waluta</th>
+                <th class="num">Kurs (PLN)</th>
+                <th class="num">Zmiana 24h</th>
+              </tr>
+            </thead>
+            <tbody id="ratesBody">
+              <tr><td colspan="3" class="muted">Ładowanie kursów…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="section-head">
+          <h2>Ostatnie alerty</h2>
+          <span class="muted" id="nextSyncVal">—</span>
+        </div>
+        <ul class="alerts-list" id="alertsList">
+          <li class="muted">Brak wykrytych dużych wahań.</li>
+        </ul>
+      </article>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    Exchange Rates Server <span>•</span>
+    <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates by ExchangeRate-API</a>
+  </footer>
+</body>
+</html>

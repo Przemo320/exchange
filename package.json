@@ -1,0 +1,18 @@
+{
+  "name": "exchangerates-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Hourly currency rates proxy & alert server for Exchange Rates app",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.7.0",
+    "pg": "8.16.3"
+  }
+}

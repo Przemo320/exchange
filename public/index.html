@@ -4,14 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#121212">
-  <title>Exchange Rates · Kursy walut</title>
-  <link rel="icon" href="/icon.webp">
-  <link rel="stylesheet" href="/style.css?v=2.2">
-  <script src="/app.js?v=2.2" defer></script>
+  <meta name="description" content="Aktualne kursy walut, przelicznik, historia notowań i alerty zmian w jednym miejscu.">
+  <title>Exchange Rates</title>
+  <link rel="icon" type="image/webp" href="/icon.webp">
+  <link rel="stylesheet" href="/style.css?v=2.3">
+  <script src="/app.js?v=2.3" defer></script>
 </head>
 <body>
-<header><nav aria-label="Menu">
-  <a class="brand" href="#kursy"><img src="/icon.webp" alt="" width="50" height="50">Exchange Rates</a>
+<header class="site-header"><nav class="bar" aria-label="Menu">
+  <a class="brand" href="#kursy"><img src="/icon.webp" alt="" width="52" height="52">Exchange Rates</a>
   <div class="tabs">
     <a href="#kursy"><i data-icon="chart"></i>Kursy</a>
     <a href="#alerty"><i data-icon="bell"></i>Alerty</a>
@@ -21,7 +22,7 @@
 </nav></header>
 <main>
   <div class="headline row">
-    <div><h1 id="title">Kursy walut</h1><p id="subtitle" class="muted" aria-live="polite">Ładowanie danych z serwera…</p></div>
+    <div><span id="eyebrow" class="eyebrow">Tabela kursów</span><h1 id="title">Kursy walut</h1><p id="subtitle" class="muted" aria-live="polite">Ładowanie danych z serwera…</p></div>
     <div class="head-actions">
       <label class="picker base-picker" id="basePicker" title="Waluta bazowa"><img id="baseFlag" alt=""><b id="baseText">PLN</b><i data-icon="arrow"></i>
         <select id="base" aria-label="Waluta bazowa"></select>
@@ -69,7 +70,7 @@
     </div>
     <article id="table">
       <div class="row tools">
-        <h2>Notowania <span id="count"></span></h2>
+        <h2><i data-icon="list"></i>Notowania <span id="count"></span></h2>
         <div class="filters">
           <button id="favorites" aria-pressed="false" aria-label="Pokaż tylko ulubione" title="Tylko ulubione"><i data-icon="star"></i><span>Ulubione</span></button>
           <label class="field"><i data-icon="search"></i><input id="query" type="search" placeholder="Szukaj waluty" aria-label="Szukaj waluty"></label>
@@ -89,5 +90,5 @@
     <article><h2><i data-icon="server"></i>Stan usługi</h2><dl id="details"></dl></article>
   </section>
 </main>
-<footer><span>© Passionate Programmers</span><span>Kursy orientacyjne · <a id="attribution" rel="noopener noreferrer" target="_blank">Źródło danych</a></span></footer>
+<footer class="site-footer">Exchange Rates <span>•</span> © Passionate Programmers <span>•</span> Kursy orientacyjne <span>•</span> <a id="attribution" rel="noopener noreferrer" target="_blank">Źródło danych</a></footer>
 </body></html>

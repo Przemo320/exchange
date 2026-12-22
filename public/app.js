@@ -11,6 +11,7 @@ const icons = {
   arrow: 'm6 9 6 6 6-6',
   swap: 'M8 20V4L3 9m13-5v16l5-5',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
+  list: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01',
 };
 
 function icon(name) {
@@ -51,9 +52,16 @@ const periodLabels = { 0:'24 h', 7:'7 dni', 14:'14 dni', 30:'1 miesiąc', 90:'3 
 let data, rows = [], values = {}, changesMap = {}, points = [], historyId = 0, timer;
 let windowStart = 0, windowEnd = 0;
 let favs = new Set(), onlyFavs = false, period = 14, base = 'PLN';
-try { favs = new Set(JSON.parse(localStorage.getItem('fx-stars') || '[]')); } catch {}
+try {
+  const savedFavs = JSON.parse(localStorage.getItem('fx-stars') || '[]');
+  if (Array.isArray(savedFavs)) favs = new Set(savedFavs.filter(code => typeof code === 'string'));
+} catch {}
 try { const savedBase = localStorage.getItem('fx-base'); if (savedBase) base = savedBase; } catch {}
-const routes = { kursy:'Kursy walut', alerty:'Alerty walutowe', serwer:'Status serwera' };
+const routes = {
+  kursy: { title: 'Kursy walut', eyebrow: 'Tabela kursów' },
+  alerty: { title: 'Alerty walutowe', eyebrow: 'Powiadomienia' },
+  serwer: { title: 'Status serwera', eyebrow: 'Diagnostyka' },
+};
 
 function route() {
   const tab = Object.hasOwn(routes,location.hash.slice(1)) ? location.hash.slice(1) : 'kursy';
@@ -63,8 +71,9 @@ function route() {
     if (key===tab) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
-  $('title').textContent = routes[tab];
-  document.title = routes[tab] + ' · Exchange Rates';
+  $('eyebrow').textContent = routes[tab].eyebrow;
+  $('title').textContent = routes[tab].title;
+  document.title = 'Exchange Rates';
   window.scrollTo(0,0);
   if (tab==='alerty') loadAlerts();
   if (tab==='serwer') loadStatus();
@@ -135,30 +144,44 @@ for (const id of ['base','from','to','pair']) {
   };
 }
 
-function renderTable() {
+function renderTable(restoreFavCode = null) {
   const q = $('query').value.toLocaleLowerCase('pl').trim();
   const baseMid = values[base] || 1;
   $('rateCol').textContent = 'Kurs w ' + base;
-  const matches = rows.filter(r=>r.code!==base && (!onlyFavs||favs.has(r.code)) &&
-    (r.name+' '+r.code).toLocaleLowerCase('pl').includes(q));
+  const matches = rows
+    .filter(r => r.code !== base && (!onlyFavs || favs.has(r.code)) &&
+      (r.name + ' ' + r.code).toLocaleLowerCase('pl').includes(q))
+    .sort((a, b) => Number(favs.has(b.code)) - Number(favs.has(a.code)));
   $('count').textContent=matches.length;
   $('rows').replaceChildren();
   $('empty').hidden=matches.length>0;
   $('empty').textContent = onlyFavs && !favs.size ? 'Zaznacz gwiazdkę obok waluty, aby dodać ją do ulubionych.' : 'Nie znaleziono walut.';
-  for (const {code,name,mid,dailyDate} of matches) {
+  let focusTarget = null;
+  for (let idx = 0; idx < matches.length; idx++) {
+    const {code,name,mid,dailyDate} = matches[idx];
+    const isFav = favs.has(code);
+    const nextIsFav = idx + 1 < matches.length && favs.has(matches[idx + 1].code);
     const tr=node('tr'), cell=node('td'), line=node('div',undefined,'currency');
+    if (isFav) {
+      tr.classList.add('is-fav');
+      if (!onlyFavs && idx + 1 < matches.length && !nextIsFav) tr.classList.add('is-fav-last');
+    }
     const toggle=node('button'), select=node('button');
+    toggle.type = 'button';
     toggle.setAttribute('aria-label','Ulubione · '+code);
-    toggle.setAttribute('aria-pressed',String(favs.has(code)));
-    toggle.classList.toggle('active',favs.has(code));
+    toggle.setAttribute('aria-pressed',String(isFav));
+    toggle.title = isFav ? 'Usuń z ulubionych' : 'Dodaj do ulubionych';
+    toggle.classList.toggle('active',isFav);
     const i=node('i');
     i.append(icon('star'));
     toggle.append(i);
     toggle.onclick=()=>{
       if(favs.has(code)) favs.delete(code); else favs.add(code);
       try { localStorage.setItem('fx-stars',JSON.stringify([...favs])); } catch {}
-      renderTable();
+      renderTable(code);
     };
+    if (restoreFavCode === code) focusTarget = toggle;
+    select.type = 'button';
     select.append(flag(code), code);
     select.title='Wykres '+code+' / '+base;
     select.onclick=()=>{
@@ -179,8 +202,9 @@ function renderTable() {
     tr.append(cell,node('td',name),price,delta);
     $('rows').append(tr);
   }
+  focusTarget?.focus({ preventScroll: true });
 }
-$('query').oninput=renderTable;
+$('query').oninput = () => renderTable();
 $('favorites').onclick=()=>{
   onlyFavs=!onlyFavs;
   $('favorites').setAttribute('aria-pressed',String(onlyFavs));
@@ -275,7 +299,7 @@ function draw(hoverX) {
   const xForMs=ms=>5+(end-5)*Math.max(0, Math.min(1, (ms - windowStart)/span));
   const y=value=>bottom-(value-lo)/(hi-lo)*(bottom-top);
   const coords=points.map(p=>({x:xForMs(p.tMs), y:y(p.mid), p}));
-  ctx.strokeStyle='#333333'; ctx.fillStyle='#a6a6a6'; ctx.textAlign='right';
+  ctx.strokeStyle='#2b2b2b'; ctx.fillStyle='#a6a6a6'; ctx.textAlign='right';
   ctx.setLineDash([3,5]);
   for(let i=0;i<4;i++){
     const v=lo+i*(hi-lo)/3;
@@ -319,8 +343,9 @@ function draw(hoverX) {
     const label=(hourly?dateTime(pt.fetchedAt):pt.effectiveDate)+'   '+quote(pt.mid)+' '+base;
     const width=ctx.measureText(label).width+18, left=Math.max(0,Math.min(w-width,cx-width/2));
     const t=cy<48 ? cy+12 : cy-40;
-    ctx.fillStyle='#2a2a2a';ctx.beginPath();ctx.roundRect(left,t,width,28,7);ctx.fill();
-    ctx.fillStyle='#fff';ctx.textAlign='left';ctx.fillText(label,left+9,t+18);
+    ctx.fillStyle='#242424'; ctx.strokeStyle='#3f3f3f'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.roundRect(left,t,width,28,8); ctx.fill(); ctx.stroke();
+    ctx.fillStyle='#fafafa'; ctx.textAlign='left'; ctx.fillText(label,left+9,t+18);
   }
 }
 $('chart').onpointermove=event=>draw(event.offsetX);
@@ -336,7 +361,7 @@ async function loadAlerts() {
     $('threshold').textContent='Próg zmiany w ciągu 24 godzin wynosi ±'+res.thresholdPct+'% względem PLN.';
     for(const a of res.alerts){
       const li=node('li');
-      li.append(flag(a.code),node('b',a.code),node('span',pct(a.changePct),tone(a.changePct)),
+      li.append(flag(a.code),node('b',a.code),node('span',pct(a.changePct),'delta '+tone(a.changePct)),
         node('span',quote(a.currentMid)+' PLN'),node('small',dateTime(a.detectedAt)));
       list.append(li);
     }

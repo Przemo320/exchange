@@ -157,6 +157,17 @@ export async function createStore(env = process.env) {
         const { rows } = await pool.query('SELECT COUNT(*)::int AS cnt FROM currency_snapshots');
         return rows[0]?.cnt ?? 0;
       },
+      async getAlertStats() {
+        const { rows } = await pool.query(
+          `SELECT COUNT(*)::int AS total,
+                  COALESCE(SUM(CASE WHEN pushed THEN 1 ELSE 0 END), 0)::int AS pushed
+           FROM currency_alerts`,
+        );
+        return {
+          total: rows[0]?.total ?? 0,
+          pushed: rows[0]?.pushed ?? 0,
+        };
+      },
       async getBaselineSnapshot(targetMs, source) {
         const { rows } = await pool.query(
           `SELECT * FROM currency_snapshots WHERE fetched_at BETWEEN $1 AND $2 AND source=$3
@@ -314,6 +325,12 @@ export async function createStore(env = process.env) {
     },
     getLatestSnapshot() { return rowToSnap(selLatest.get()); },
     getSnapshotCount() { return Number(selCount.get()?.cnt ?? 0); },
+    getAlertStats() {
+      const r = db.prepare(
+        'SELECT COUNT(*) AS total, COALESCE(SUM(pushed), 0) AS pushed FROM currency_alerts',
+      ).get();
+      return { total: Number(r?.total ?? 0), pushed: Number(r?.pushed ?? 0) };
+    },
     getBaselineSnapshot(targetMs, source) {
       return rowToSnap(selBase.get(targetMs - 1800000, targetMs + 1800000, source, targetMs));
     },

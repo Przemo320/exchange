@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { TRACKED_CURRENCIES } from '../src/currencies.js';
 import { evaluateRateAlerts } from '../src/alerts.js';
 import { HOUR, fetchLatestRates, parseLive } from '../src/rates.js';
+import { getFcmStatus } from '../src/fcm.js';
 import { createStore } from '../src/store.js';
 import { createServer, createSyncController } from '../src/server.js';
 
@@ -344,4 +345,117 @@ test('24 hourly cycles with missing live quotes, 48 total calls even across rest
   }
   assert.equal(count,48);
   assert.equal(await store.getSnapshotCount(),24);
+});
+
+test('admin panel static assets, cookie session login, CSRF protection, overview, fetch and logout', async t => {
+  const store = await memory(t);
+  let stamp = start;
+  const sync = createSyncController({
+    store,
+    env,
+    now: () => stamp,
+    fetchImpl: async () => Response.json(live(stamp)),
+  });
+  await sync.syncNow();
+  const get = await serve(t, store, sync, {
+    ...env,
+    ADMIN_USERNAME: 'boss',
+    ADMIN_PASSWORD: 'super-secret-password-123',
+  });
+
+  for (const path of ['/admin', '/admin/', '/admin-assets/admin.css', '/admin-assets/admin.js']) {
+    const res = await get(path, { method: 'HEAD' });
+    assert.equal(res.status, 200, path);
+  }
+  assert.equal((await get('/api/admin/overview')).status, 401);
+  assert.equal((await get('/api/admin/test-push', { method: 'POST' })).status, 401);
+  assert.equal((await get('/api/admin/session')).status, 401);
+
+  const badLogin = await get('/api/admin/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'boss', password: 'wrong' }),
+  });
+  assert.equal(badLogin.status, 401);
+
+  // Login with ADMIN_TOKEN works
+  const tokenLogin = await get('/api/admin/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password: 'test-secret' }),
+  });
+  assert.equal(tokenLogin.status, 200);
+  const cookie = tokenLogin.headers.get('set-cookie').split(';')[0];
+  assert.match(tokenLogin.headers.get('set-cookie'), /HttpOnly/i);
+  assert.match(tokenLogin.headers.get('set-cookie'), /SameSite=Strict/i);
+  const { csrfToken } = await tokenLogin.json();
+  assert.ok(csrfToken);
+
+  // Overview works with cookie and never leaks secrets
+  const overviewRes = await get('/api/admin/overview', { headers: { cookie } });
+  assert.equal(overviewRes.status, 200);
+  const overviewText = await overviewRes.text();
+  assert.ok(!overviewText.includes('test-secret'));
+  assert.ok(!overviewText.includes('super-secret-password-123'));
+  assert.ok(!overviewText.includes(key));
+  const overview = JSON.parse(overviewText);
+  assert.equal(overview.stats.snapshotCount, 1);
+  assert.equal(overview.rates.length, 32);
+
+  // CSRF required for session POST routes
+  const noCsrf = await get('/api/admin/test-push', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ code: 'EUR', direction: 'up' }),
+  });
+  assert.equal(noCsrf.status, 403);
+
+  // PLN rejected on test-push
+  const plnPush = await get('/api/admin/test-push', {
+    method: 'POST',
+    headers: { cookie, 'x-csrf-token': csrfToken, 'content-type': 'application/json' },
+    body: JSON.stringify({ code: 'PLN', direction: 'up' }),
+  });
+  assert.equal(plnPush.status, 400);
+
+  // Valid currency reports clean fcm/not-configured when no key is set
+  const eurPush = await get('/api/admin/test-push', {
+    method: 'POST',
+    headers: { cookie, 'x-csrf-token': csrfToken, 'content-type': 'application/json' },
+    body: JSON.stringify({ code: 'EUR', direction: 'down' }),
+  });
+  assert.equal(eurPush.status, 502);
+  assert.equal((await eurPush.json()).code, 'fcm/not-configured');
+
+  // Session fetch works with CSRF and respects hourly lock
+  const fetchRes = await get('/api/admin/fetch', {
+    method: 'POST',
+    headers: { cookie, 'x-csrf-token': csrfToken },
+  });
+  assert.equal(fetchRes.status, 200);
+  assert.equal((await fetchRes.json()).skipped, true);
+
+  // Logout invalidates session
+  const logoutRes = await get('/api/admin/logout', {
+    method: 'POST',
+    headers: { cookie, 'x-csrf-token': csrfToken },
+  });
+  assert.equal(logoutRes.status, 200);
+  assert.equal((await get('/api/admin/overview', { headers: { cookie } })).status, 401);
+
+  // Username + password login also works
+  const pwLogin = await get('/api/admin/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'boss', password: 'super-secret-password-123' }),
+  });
+  assert.equal(pwLogin.status, 200);
+});
+
+test('getFcmStatus safely flags malformed JSON without leaking contents', () => {
+  const status = getFcmStatus({ FIREBASE_SERVICE_ACCOUNT: '{invalid-secret-xyz' });
+  assert.equal(status.configured, true);
+  assert.equal(status.ready, false);
+  assert.ok(status.error);
+  assert.ok(!status.error.includes('invalid-secret-xyz'));
 });

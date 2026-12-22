@@ -239,10 +239,157 @@ article{
   box-shadow:0 0 0 1px #ffffff1f;
   flex:none;
 }
-.picker select{position:absolute;inset:0;opacity:0;width:100%;height:100%}
-.picker i{color:var(--muted)}
-.pair{margin-left:-6px;font-size:19px}
-.pair img{width:34px;height:24px}
+.picker i{color:var(--muted);transition:transform .18s ease,color .16s}
+.picker[aria-expanded=true]{background:#262626;border-color:var(--accent);color:#fff}
+.picker[aria-expanded=true] i{transform:rotate(180deg);color:var(--accent)}
+.base-picker[aria-expanded=true]{background:var(--accent-soft);color:var(--accent-hover)}
+.picker.pair{margin-left:-6px;font-size:19px}
+.picker.pair img{width:34px;height:24px}
+
+/* Fancy currency picker popover & mobile bottom sheet */
+.menu-backdrop{
+  position:fixed;
+  inset:0;
+  z-index:40;
+  background:transparent;
+}
+.currency-menu{
+  position:fixed;
+  z-index:50;
+  width:min(336px,calc(100vw - 24px));
+  background:#181818;
+  border:1px solid #3c3c3c;
+  border-radius:18px;
+  box-shadow:0 20px 56px #000c,0 0 0 1px #ffffff08;
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+  transform-origin:top center;
+  animation:menuPop .14s ease-out;
+}
+@keyframes menuPop{
+  from{opacity:.92;transform:translateY(-5px) scale(.98)}
+  to{opacity:1;transform:translateY(0) scale(1)}
+}
+.menu-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:12px 12px 8px 16px;
+  font-size:12px;
+  font-weight:750;
+  text-transform:uppercase;
+  letter-spacing:.1em;
+  color:var(--muted);
+}
+.menu-close{
+  width:30px;
+  height:30px;
+  padding:0;
+  border-radius:9px;
+  justify-content:center;
+  color:var(--muted);
+}
+.menu-close:hover{background:#2a2a2a;color:#fff}
+.menu-close svg{width:17px;height:17px}
+.menu-search{
+  display:flex;
+  align-items:center;
+  gap:9px;
+  margin:0 12px 10px;
+  padding:0 12px;
+  height:42px;
+  border-radius:12px;
+  background:var(--bg);
+  border:1px solid var(--field-edge);
+  transition:border-color .16s,box-shadow .16s;
+}
+.menu-search:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.menu-search i{color:#9a9a9a;transition:color .16s}
+.menu-search:focus-within i{color:var(--accent)}
+.menu-search input{width:100%;height:100%;color:#fff;font-size:14px;font-weight:450}
+.menu-search input::placeholder{color:#8f8f8f}
+.menu-list{
+  max-height:min(320px,50vh);
+  overflow-y:auto;
+  padding:0 8px 8px;
+  scrollbar-width:thin;
+  scrollbar-color:#3f3f3f transparent;
+}
+.menu-list::-webkit-scrollbar{width:8px}
+.menu-list::-webkit-scrollbar-track{background:transparent}
+.menu-list::-webkit-scrollbar-thumb{background:#383838;border-radius:999px;border:2px solid transparent;background-clip:content-box}
+.menu-list::-webkit-scrollbar-thumb:hover{background:#525252;background-clip:content-box}
+.menu-group-label{
+  padding:10px 10px 5px;
+  font-size:11px;
+  font-weight:750;
+  text-transform:uppercase;
+  letter-spacing:.1em;
+  color:var(--muted);
+}
+.menu-group-label.fav-label{color:var(--accent)}
+.menu-option{
+  width:100%;
+  display:flex;
+  align-items:center;
+  gap:11px;
+  padding:9px 10px;
+  border-radius:11px;
+  text-align:left;
+  color:var(--fg);
+  font-weight:500;
+  min-height:44px;
+}
+.menu-option img{
+  width:28px;
+  height:20px;
+  border-radius:4px;
+  object-fit:cover;
+  box-shadow:0 0 0 1px #ffffff1f;
+  flex:none;
+}
+.menu-option .opt-copy{
+  display:flex;
+  align-items:baseline;
+  gap:8px;
+  min-width:0;
+  flex:1;
+}
+.menu-option .opt-code{
+  font-size:14.5px;
+  font-weight:750;
+  letter-spacing:-.01em;
+  flex:none;
+}
+.menu-option .opt-name{
+  font-size:13px;
+  color:var(--muted);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.menu-option .opt-icons{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex:none;
+}
+.menu-option .opt-star svg{width:14px;height:14px;color:var(--accent);fill:currentColor}
+.menu-option .opt-check svg{width:17px;height:17px;color:var(--accent);stroke-width:2.5}
+.menu-option:hover,.menu-option.is-focused{background:#282828;color:#fff}
+.menu-option[aria-selected=true]{
+  background:var(--accent-soft);
+  box-shadow:inset 0 0 0 1px var(--accent-border);
+}
+.menu-option[aria-selected=true] .opt-code{color:var(--accent)}
+.menu-option[aria-selected=true]:hover,.menu-option[aria-selected=true].is-focused{background:#2c2a14}
+.menu-empty{
+  padding:24px 16px 28px;
+  text-align:center;
+  color:var(--muted);
+  font-size:13.5px;
+}
 
 /* Segmented period tabs (like River Poker .tabs / Casino .modes) */
 .chart-head{flex-wrap:wrap;gap:12px}
@@ -528,6 +675,18 @@ dd{margin-left:auto;font-weight:650;text-align:right;overflow-wrap:anywhere}
   .periods button{flex:1;min-width:0;padding:7px 4px;font-size:12px}
   .pair{gap:6px;font-size:16px}
   .pair img{width:28px;height:20px}
+  .menu-backdrop{background:#000a;backdrop-filter:blur(4px)}
+  .currency-menu{
+    left:12px!important;
+    right:12px!important;
+    top:auto!important;
+    bottom:max(12px,env(safe-area-inset-bottom))!important;
+    width:auto;
+    max-height:74svh;
+    border-radius:20px;
+    transform-origin:bottom center;
+  }
+  .menu-list{max-height:54svh}
   #price{font-size:27px}
   li{font-size:13.5px;gap:8px;flex-wrap:wrap}
   dl>div{font-size:13.5px;gap:10px}

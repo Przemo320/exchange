@@ -12,6 +12,8 @@ const icons = {
   swap: 'M8 20V4L3 9m13-5v16l5-5',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
   list: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01',
+  check: 'm5 12.5 4.5 4.5L19 7.5',
+  close: 'M6 6l12 12M18 6 6 18',
 };
 
 function icon(name) {
@@ -52,6 +54,15 @@ const periodLabels = { 0:'24 h', 7:'7 dni', 14:'14 dni', 30:'1 miesiąc', 90:'3 
 let data, rows = [], values = {}, changesMap = {}, points = [], historyId = 0, timer;
 let windowStart = 0, windowEnd = 0;
 let favs = new Set(), onlyFavs = false, period = 14, base = 'PLN';
+const pickerValues = { base: 'PLN', pair: 'EUR', from: 'EUR', to: 'PLN' };
+const pickerTitles = {
+  base: 'Waluta bazowa',
+  pair: 'Waluta na wykresie',
+  from: 'Waluta początkowa',
+  to: 'Waluta docelowa',
+};
+let activePicker = null;
+let activeOptionIdx = -1;
 try {
   const savedFavs = JSON.parse(localStorage.getItem('fx-stars') || '[]');
   if (Array.isArray(savedFavs)) favs = new Set(savedFavs.filter(code => typeof code === 'string'));
@@ -64,6 +75,7 @@ const routes = {
 };
 
 function route() {
+  closePickerMenu(false);
   const tab = Object.hasOwn(routes,location.hash.slice(1)) ? location.hash.slice(1) : 'kursy';
   for(const key of Object.keys(routes)) {
     $(key).hidden = key !== tab;
@@ -92,11 +104,191 @@ async function get(path) {
   return res.json();
 }
 
-function setPicker(id,code) {
-  $(id).value = code;
-  $(id+'Flag').src = '/flags/'+code+'.png';
-  $(id+'Text').textContent = code+(id==='pair'?' / '+base:'');
+function setPicker(id, code) {
+  pickerValues[id] = code;
+  $(id + 'Flag').src = '/flags/' + code + '.png';
+  $(id + 'Text').textContent = code + (id === 'pair' ? ' / ' + base : '');
 }
+
+function handlePickerChange(id, picked) {
+  if (id === 'base') {
+    base = picked;
+    try { localStorage.setItem('fx-base', base); } catch {}
+    setPicker('base', base);
+    $('rateCol').textContent = 'Kurs w ' + base;
+    if (pickerValues.pair === base) setPicker('pair', base === 'EUR' ? 'USD' : 'EUR');
+    else setPicker('pair', pickerValues.pair);
+    renderTable();
+    if (data) loadChart();
+    return;
+  }
+  setPicker(id, picked);
+  if (id === 'pair') loadChart();
+  else convert();
+}
+
+function positionMenu() {
+  if (!activePicker) return;
+  if (window.matchMedia('(max-width:480px)').matches) return;
+  const trigger = $(activePicker + 'Btn');
+  const menu = $('currencyMenu');
+  const rect = trigger.getBoundingClientRect();
+  const margin = 12;
+  const menuWidth = menu.offsetWidth || 320;
+  let left = rect.left;
+  if (activePicker === 'base' || activePicker === 'from' || activePicker === 'to') {
+    left = rect.right - menuWidth;
+  }
+  left = Math.max(margin, Math.min(window.innerWidth - menuWidth - margin, left));
+  const spaceBelow = window.innerHeight - rect.bottom - margin;
+  const spaceAbove = rect.top - margin;
+  const menuHeight = Math.min(menu.offsetHeight || 380, window.innerHeight - margin * 2);
+  let top = rect.bottom + 8;
+  if (spaceBelow < Math.min(menuHeight, 260) && spaceAbove > spaceBelow) {
+    top = Math.max(margin, rect.top - menuHeight - 8);
+    menu.style.transformOrigin = 'bottom center';
+  } else {
+    top = Math.max(margin, Math.min(window.innerHeight - menuHeight - margin, top));
+    menu.style.transformOrigin = 'top center';
+  }
+  menu.style.left = Math.round(left) + 'px';
+  menu.style.top = Math.round(top) + 'px';
+}
+
+function getOptionButtons() {
+  return [...$('currencyOptions').querySelectorAll('.menu-option')];
+}
+
+function setFocusedOption(idx, shouldScroll = true) {
+  const buttons = getOptionButtons();
+  buttons.forEach((btn, i) => btn.classList.toggle('is-focused', i === idx));
+  activeOptionIdx = idx;
+  if (shouldScroll && idx >= 0 && buttons[idx]) {
+    buttons[idx].scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function renderMenuOptions() {
+  if (!activePicker) return;
+  const q = $('currencySearch').value.toLocaleLowerCase('pl').trim();
+  const list = $('currencyOptions');
+  list.replaceChildren();
+  const excluded = activePicker === 'pair' ? base : null;
+  const selected = pickerValues[activePicker];
+  const filtered = rows
+    .filter(r => r.code !== excluded && (r.name + ' ' + r.code).toLocaleLowerCase('pl').includes(q))
+    .sort((a, b) => Number(favs.has(b.code)) - Number(favs.has(a.code)));
+
+  $('currencyNoMatch').hidden = filtered.length > 0;
+  if (!filtered.length) {
+    activeOptionIdx = -1;
+    return;
+  }
+
+  const favItems = filtered.filter(r => favs.has(r.code));
+  const otherItems = filtered.filter(r => !favs.has(r.code));
+  const appendOption = (r) => {
+    const btn = node('button', undefined, 'menu-option');
+    btn.type = 'button';
+    btn.setAttribute('role', 'option');
+    btn.dataset.code = r.code;
+    const isSel = r.code === selected;
+    btn.setAttribute('aria-selected', String(isSel));
+    const copy = node('span', undefined, 'opt-copy');
+    copy.append(node('span', r.code, 'opt-code'), node('span', r.name, 'opt-name'));
+    const iconsWrap = node('span', undefined, 'opt-icons');
+    if (favs.has(r.code)) {
+      const star = node('i', undefined, 'opt-star');
+      star.append(icon('star'));
+      iconsWrap.append(star);
+    }
+    if (isSel) {
+      const check = node('i', undefined, 'opt-check');
+      check.append(icon('check'));
+      iconsWrap.append(check);
+    }
+    btn.append(flag(r.code), copy, iconsWrap);
+    btn.onclick = () => {
+      const targetId = activePicker;
+      closePickerMenu();
+      handlePickerChange(targetId, r.code);
+    };
+    list.append(btn);
+  };
+
+  if (favItems.length) {
+    list.append(node('div', 'Ulubione', 'menu-group-label fav-label'));
+    favItems.forEach(appendOption);
+    if (otherItems.length) list.append(node('div', 'Pozostałe waluty', 'menu-group-label'));
+  }
+  otherItems.forEach(appendOption);
+
+  const buttons = getOptionButtons();
+  const selIdx = buttons.findIndex(b => b.getAttribute('aria-selected') === 'true');
+  setFocusedOption(selIdx >= 0 ? selIdx : 0, Boolean(q));
+  if (!q) list.scrollTop = 0;
+  positionMenu();
+}
+
+function openPickerMenu(id) {
+  if (!rows.length) return;
+  if (activePicker === id) {
+    closePickerMenu();
+    return;
+  }
+  closePickerMenu(false);
+  activePicker = id;
+  $(id + 'Btn').setAttribute('aria-expanded', 'true');
+  $('currencyMenuTitle').textContent = pickerTitles[id] || 'Wybierz walutę';
+  $('currencySearch').value = '';
+  $('currencyBackdrop').hidden = false;
+  $('currencyMenu').hidden = false;
+  renderMenuOptions();
+  if (!window.matchMedia('(max-width:480px)').matches) {
+    $('currencySearch').focus({ preventScroll: true });
+  }
+}
+
+function closePickerMenu(restoreFocus = true) {
+  if (!activePicker) return;
+  const prev = activePicker;
+  activePicker = null;
+  activeOptionIdx = -1;
+  $(prev + 'Btn').setAttribute('aria-expanded', 'false');
+  $('currencyBackdrop').hidden = true;
+  $('currencyMenu').hidden = true;
+  if (restoreFocus) $(prev + 'Btn').focus({ preventScroll: true });
+}
+
+for (const id of ['base', 'pair', 'from', 'to']) {
+  $(id + 'Btn').onclick = () => openPickerMenu(id);
+}
+$('currencyBackdrop').onclick = () => closePickerMenu();
+$('currencyMenuClose').onclick = () => closePickerMenu();
+$('currencySearch').oninput = renderMenuOptions;
+$('currencyMenu').addEventListener('keydown', e => {
+  const buttons = getOptionButtons();
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closePickerMenu();
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (buttons.length) setFocusedOption((activeOptionIdx + 1) % buttons.length);
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (buttons.length) setFocusedOption((activeOptionIdx - 1 + buttons.length) % buttons.length);
+  } else if (e.key === 'Enter' && activeOptionIdx >= 0 && buttons[activeOptionIdx]) {
+    e.preventDefault();
+    buttons[activeOptionIdx].click();
+  }
+});
+window.addEventListener('resize', () => { if (activePicker) positionMenu(); });
+window.addEventListener('scroll', e => {
+  if (activePicker && !$('currencyMenu').contains(e.target) && !window.matchMedia('(max-width:480px)').matches) {
+    closePickerMenu(false);
+  }
+}, true);
+
 function crossChange(code) {
   if (code === base) return 0;
   const c = changesMap[code];
@@ -107,7 +299,7 @@ function crossChange(code) {
 }
 
 function convert() {
-  const from = $('from').value, to = $('to').value;
+  const from = pickerValues.from, to = pickerValues.to;
   const rate = values[from] / values[to];
   const raw = $('amount').value.replace(/\s/g,'').replace(',','.');
   const amount = /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw) ? Number(raw) : NaN;
@@ -119,30 +311,11 @@ function convert() {
 $('amount').oninput=convert;
 $('swap').onclick = () => {
   if(!data) return;
-  const src=$('from').value;
-  setPicker('from',$('to').value);
+  const src=pickerValues.from;
+  setPicker('from',pickerValues.to);
   setPicker('to',src);
   convert();
 };
-for (const id of ['base','from','to','pair']) {
-  $(id).onchange = () => {
-    const picked = $(id).value;
-    if (id === 'base') {
-      base = picked;
-      try { localStorage.setItem('fx-base', base); } catch {}
-      setPicker('base', base);
-      $('rateCol').textContent = 'Kurs w ' + base;
-      if ($('pair').value === base) setPicker('pair', base === 'EUR' ? 'USD' : 'EUR');
-      configurePairOptions();
-      renderTable();
-      if (data) loadChart();
-      return;
-    }
-    setPicker(id, picked);
-    if(id==='pair') loadChart();
-    else convert();
-  };
-}
 
 function renderTable(restoreFavCode = null) {
   const q = $('query').value.toLocaleLowerCase('pl').trim();
@@ -229,7 +402,7 @@ function formatTick(ms, hourly, longDate) {
 }
 
 async function loadChart() {
-  const code=$('pair').value;
+  const code=pickerValues.pair;
   if (!code || code === base) return;
   const requestId=++historyId;
   const cross = values[code] / (values[base] || 1);
@@ -390,26 +563,18 @@ async function loadStatus(){
   } catch {dl.append(node('dt','Brak danych o stanie serwera.'));}
 }
 
-function configurePairOptions() {
-  const selected = $('pair').value && $('pair').value !== base ? $('pair').value : (base === 'EUR' ? 'USD' : 'EUR');
-  $('pair').replaceChildren();
-  for(const r of rows){
-    if(r.code===base) continue;
-    $('pair').add(new Option(r.code+' · '+r.name,r.code));
-  }
-  setPicker('pair', selected);
-}
 function configureSelectors(){
   if (!Object.hasOwn(values, base)) base = 'PLN';
-  for(const id of ['base','from','to']){
-    const selected=$(id).value || (id==='base' ? base : id==='to' ? base : (base==='EUR'?'USD':'EUR'));
-    $(id).replaceChildren();
-    for(const r of rows){
-      $(id).add(new Option(r.code+' · '+r.name,r.code));
-    }
-    setPicker(id, id==='base' ? base : selected);
+  setPicker('base', base);
+  if (!Object.hasOwn(values, pickerValues.from)) pickerValues.from = base === 'EUR' ? 'USD' : 'EUR';
+  setPicker('from', pickerValues.from);
+  if (!Object.hasOwn(values, pickerValues.to)) pickerValues.to = base;
+  setPicker('to', pickerValues.to);
+  if (!Object.hasOwn(values, pickerValues.pair) || pickerValues.pair === base) {
+    pickerValues.pair = base === 'EUR' ? 'USD' : 'EUR';
   }
-  configurePairOptions();
+  setPicker('pair', pickerValues.pair);
+  if (activePicker) renderMenuOptions();
 }
 async function refresh(){
   if($('refresh').disabled)return;

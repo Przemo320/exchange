@@ -1,5 +1,4 @@
 import http from 'node:http';
-import { timingSafeEqual } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
@@ -7,32 +6,29 @@ import { pathToFileURL } from 'node:url';
 import { TRACKED_CURRENCIES, TRACKED_SET } from './currencies.js';
 import { createSyncController, startScheduler } from './sync.js';
 export { createSyncController } from './sync.js';
-import { initFcm, isFcmConfigured } from './fcm.js';
+import { getFcmStatus, initFcm, isFcmConfigured, sendTestCurrencyPush } from './fcm.js';
+import { createAdminAuth, readJsonBody } from './admin.js';
 import { createStore } from './store.js';
 
 const STATIC_FILES = new Map([
-  ['/icon.webp', 'image/webp'],
-  ...TRACKED_CURRENCIES.map(code => [`/flags/${code}.png`, 'image/png']),
-  ['/', 'text/html; charset=utf-8'],
-  ['/style.css', 'text/css; charset=utf-8'],
-  ['/app.js', 'text/javascript; charset=utf-8'],
+  ['/icon.webp', ['image/webp', '/icon.webp']],
+  ...TRACKED_CURRENCIES.map(code => [`/flags/${code}.png`, ['image/png', `/flags/${code}.png`]]),
+  ['/', ['text/html; charset=utf-8', '/index.html']],
+  ['/style.css', ['text/css; charset=utf-8', '/style.css']],
+  ['/app.js', ['text/javascript; charset=utf-8', '/app.js']],
+  ['/admin', ['text/html; charset=utf-8', '/admin/admin.html']],
+  ['/admin/', ['text/html; charset=utf-8', '/admin/admin.html']],
+  ['/admin-assets/admin.css', ['text/css; charset=utf-8', '/admin/admin.css']],
+  ['/admin-assets/admin.js', ['text/javascript; charset=utf-8', '/admin/admin.js']],
 ]);
-
-function safeBearerEquals(authHeader, secret) {
-  if (!secret || typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) return false;
-  const supplied = Buffer.from(authHeader.slice(7));
-  const expected = Buffer.from(secret);
-  if (supplied.length !== expected.length) return false;
-  return timingSafeEqual(supplied, expected);
-}
 
 async function serveStatic(req, res, pathname) {
   if (!['GET', 'HEAD'].includes(req.method)) return false;
-  const contentType = STATIC_FILES.get(pathname);
-  if (!contentType) return false;
+  const entry = STATIC_FILES.get(pathname);
+  if (!entry) return false;
+  const [contentType, rel] = entry;
   let file;
   try {
-    const rel = pathname === '/' ? '/index.html' : pathname;
     file = await open(new URL(`../public${rel}`, import.meta.url));
     const { size } = await file.stat();
     res.writeHead(200, {
@@ -64,9 +60,11 @@ export function createServer({
   sync,
   env = process.env,
 }) {
+  const adminAuth = createAdminAuth(env);
   const histories = new Map();
   let snapshotId = null;
-  const sendJson = (res, status, payload, { cors = true, cacheControl = 'no-store' } = {}) => {
+
+  const sendJson = (res, status, payload, { cors = true, cacheControl = 'no-store', extraHeaders = {} } = {}) => {
     const headers = {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': cacheControl,
@@ -78,6 +76,7 @@ export function createServer({
             'Access-Control-Allow-Headers': 'Content-Type',
           }
         : {}),
+      ...extraHeaders,
     };
     res.writeHead(status, headers);
     res.end(JSON.stringify(payload));
@@ -97,7 +96,7 @@ export function createServer({
         return res.end();
       }
 
-      if (['GET','HEAD'].includes(req.method) && path === '/ping') {
+      if (['GET', 'HEAD'].includes(req.method) && path === '/ping') {
         res.writeHead(200, {
           'Content-Type': 'text/plain; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -180,13 +179,119 @@ export function createServer({
         });
       }
 
+      // Admin authentication & session routes (HttpOnly cookie + CSRF)
+      if (req.method === 'GET' && path === '/api/admin/session') {
+        const cfg = adminAuth.getConfig();
+        const session = adminAuth.readSession(req);
+        if (!session) {
+          return sendJson(res, 401, {
+            ok: false,
+            configured: cfg.configured,
+            mode: cfg.mode,
+          }, { cors: false });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          username: session.username,
+          expiresAt: session.expiresAt,
+          csrfToken: session.csrfToken,
+        }, { cors: false });
+      }
+
+      if (req.method === 'POST' && path === '/api/admin/login') {
+        let body;
+        try { body = await readJsonBody(req); }
+        catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }, { cors: false }); }
+        const result = adminAuth.login(req, body);
+        if (!result.ok) {
+          return sendJson(res, result.status, { ok: false, error: result.error }, { cors: false });
+        }
+        return sendJson(res, 200, result.payload, {
+          cors: false,
+          extraHeaders: { 'Set-Cookie': result.cookie },
+        });
+      }
+
+      if (req.method === 'POST' && path === '/api/admin/logout') {
+        const auth = adminAuth.authorize(req, { requireCsrf: true });
+        if (!auth.ok) {
+          return sendJson(res, auth.status, { ok: false, error: auth.error }, { cors: false });
+        }
+        const clearCookie = adminAuth.logout(req);
+        return sendJson(res, 200, { ok: true }, {
+          cors: false,
+          extraHeaders: { 'Set-Cookie': clearCookie },
+        });
+      }
+
+      if (req.method === 'GET' && path === '/api/admin/overview') {
+        const auth = adminAuth.authorize(req);
+        if (!auth.ok) {
+          return sendJson(res, auth.status, { ok: false, error: auth.error }, { cors: false });
+        }
+        const [{ data, status }, snapshotCount, alertStats, alerts] = await Promise.all([
+          sync.read(),
+          store.getSnapshotCount(),
+          store.getAlertStats(),
+          store.getAlerts({ limit: 50 }),
+        ]);
+        const fcm = getFcmStatus(env);
+        return sendJson(res, 200, {
+          ok: true,
+          status: {
+            ...status,
+            database: store.backend,
+            fcmEnabled: fcm.configured,
+          },
+          fcm,
+          stats: {
+            snapshotCount,
+            alertCount: alertStats.total,
+            pushedAlertCount: alertStats.pushed,
+          },
+          rates: data?.rates || [],
+          alerts,
+        }, { cors: false });
+      }
+
+      if (req.method === 'POST' && path === '/api/admin/test-push') {
+        const auth = adminAuth.authorize(req, { requireCsrf: true });
+        if (!auth.ok) {
+          return sendJson(res, auth.status, { ok: false, error: auth.error }, { cors: false });
+        }
+        let body;
+        try { body = await readJsonBody(req); }
+        catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }, { cors: false }); }
+
+        const code = String(body.code || '').trim().toUpperCase();
+        if (!TRACKED_SET.has(code) || code === 'PLN') {
+          return sendJson(res, 400, {
+            ok: false,
+            error: 'Wybierz obsługiwaną walutę obcą (inną niż PLN).',
+          }, { cors: false });
+        }
+        const direction = body.direction === 'down' ? 'down' : 'up';
+        const { data } = await sync.read();
+        const currentMid = data?.rates?.find(r => r.code === code)?.mid ?? null;
+        const result = await sendTestCurrencyPush({
+          code,
+          direction,
+          title: typeof body.title === 'string' ? body.title : '',
+          body: typeof body.body === 'string' ? body.body : '',
+          currentMid,
+          env,
+        });
+        return sendJson(res, result.ok ? 200 : 502, result, { cors: false });
+      }
+
       if (req.method === 'POST' && path === '/api/admin/fetch') {
-        const adminToken = (env.ADMIN_TOKEN || '').trim();
-        if (!adminToken) {
+        const cfg = adminAuth.getConfig();
+        if (!cfg.configured) {
           return sendJson(res, 403, { error: 'ADMIN_TOKEN is not configured on this server.' }, { cors: false });
         }
-        if (!safeBearerEquals(req.headers.authorization, adminToken)) {
-          return sendJson(res, 401, { error: 'Unauthorized.' }, { cors: false });
+        const auth = adminAuth.authorize(req, { requireCsrf: true });
+        if (!auth.ok) {
+          return sendJson(res, auth.status, { error: auth.error }, { cors: false });
         }
         let result;
         try { result = await sync.syncNow(); }

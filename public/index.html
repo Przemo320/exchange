@@ -7,8 +7,8 @@
   <meta name="description" content="Aktualne kursy walut, przelicznik, historia notowań i alerty zmian w jednym miejscu.">
   <title>Exchange Rates</title>
   <link rel="icon" type="image/webp" href="/icon.webp">
-  <link rel="stylesheet" href="/style.css?v=2.3">
-  <script src="/app.js?v=2.3" defer></script>
+  <link rel="stylesheet" href="/style.css?v=2.4">
+  <script src="/app.js?v=2.4" defer></script>
 </head>
 <body>
 <header class="site-header"><nav class="bar" aria-label="Menu">
@@ -24,10 +24,10 @@
   <div class="headline row">
     <div><span id="eyebrow" class="eyebrow">Tabela kursów</span><h1 id="title">Kursy walut</h1><p id="subtitle" class="muted" aria-live="polite">Ładowanie danych z serwera…</p></div>
     <div class="head-actions">
-      <label class="picker base-picker" id="basePicker" title="Waluta bazowa"><img id="baseFlag" alt=""><b id="baseText">PLN</b><i data-icon="arrow"></i>
-        <select id="base" aria-label="Waluta bazowa"></select>
-      </label>
-      <button id="refresh" title="Odczytaj ponownie dane z serwera" aria-label="Odśwież"><i data-icon="refresh"></i><span>Odśwież</span></button>
+      <button type="button" class="picker base-picker" id="baseBtn" data-picker="base" aria-haspopup="listbox" aria-expanded="false" aria-label="Waluta bazowa" title="Waluta bazowa">
+        <img id="baseFlag" alt=""><b id="baseText">PLN</b><i data-icon="arrow"></i>
+      </button>
+      <button type="button" id="refresh" title="Odczytaj ponownie dane z serwera" aria-label="Odśwież"><i data-icon="refresh"></i><span>Odśwież</span></button>
     </div>
   </div>
   <div id="warning" role="status" hidden></div>
@@ -35,10 +35,10 @@
     <div class="grid">
       <article id="history">
         <div class="row chart-head">
-          <label class="picker pair"><img id="pairFlag" alt=""><b id="pairText">EUR / PLN</b><i data-icon="arrow"></i>
-            <select id="pair" aria-label="Wybierz walutę na wykresie"></select>
-          </label>
-          <div class="periods" aria-label="Zakres wykresu"><button data-days="0">24 h</button><button data-days="7">7 d</button><button data-days="14" aria-pressed="true">14 d</button><button data-days="30">1 M</button><button data-days="90">3 M</button><button data-days="365">1 R</button></div>
+          <button type="button" class="picker pair" id="pairBtn" data-picker="pair" aria-haspopup="listbox" aria-expanded="false" aria-label="Wybierz walutę na wykresie" title="Wybierz walutę na wykresie">
+            <img id="pairFlag" alt=""><b id="pairText">EUR / PLN</b><i data-icon="arrow"></i>
+          </button>
+          <div class="periods" aria-label="Zakres wykresu"><button type="button" data-days="0">24 h</button><button type="button" data-days="7">7 d</button><button type="button" data-days="14" aria-pressed="true">14 d</button><button type="button" data-days="30">1 M</button><button type="button" data-days="90">3 M</button><button type="button" data-days="365">1 R</button></div>
         </div>
         <div class="quote"><strong id="price">—</strong><span id="movement"></span></div>
         <div class="muted small" id="range">Ostatnie notowania</div>
@@ -50,19 +50,19 @@
           <label for="amount">Kwota</label>
           <div class="row">
             <input id="amount" inputmode="decimal" maxlength="15" value="100" autocomplete="off">
-            <label class="picker"><img id="fromFlag" alt=""><b id="fromText">EUR</b><i data-icon="arrow"></i>
-              <select id="from" aria-label="Waluta początkowa"></select>
-            </label>
+            <button type="button" class="picker" id="fromBtn" data-picker="from" aria-haspopup="listbox" aria-expanded="false" aria-label="Waluta początkowa" title="Waluta początkowa">
+              <img id="fromFlag" alt=""><b id="fromText">EUR</b><i data-icon="arrow"></i>
+            </button>
           </div>
         </div>
-        <button id="swap" title="Zamień waluty" aria-label="Zamień waluty"><i data-icon="swap"></i></button>
+        <button type="button" id="swap" title="Zamień waluty" aria-label="Zamień waluty"><i data-icon="swap"></i></button>
         <div class="box">
           <label for="result">Po przeliczeniu</label>
           <div class="row">
-            <output id="result" for="amount from to">—</output>
-            <label class="picker"><img id="toFlag" alt=""><b id="toText">PLN</b><i data-icon="arrow"></i>
-              <select id="to" aria-label="Waluta docelowa"></select>
-            </label>
+            <output id="result" for="amount">—</output>
+            <button type="button" class="picker" id="toBtn" data-picker="to" aria-haspopup="listbox" aria-expanded="false" aria-label="Waluta docelowa" title="Waluta docelowa">
+              <img id="toFlag" alt=""><b id="toText">PLN</b><i data-icon="arrow"></i>
+            </button>
           </div>
         </div>
         <p id="ratio" class="small muted">—</p>
@@ -90,5 +90,18 @@
     <article><h2><i data-icon="server"></i>Stan usługi</h2><dl id="details"></dl></article>
   </section>
 </main>
-<footer class="site-footer">Exchange Rates <span>•</span> © Passionate Programmers <span>•</span> Kursy orientacyjne <span>•</span> <a id="attribution" rel="noopener noreferrer" target="_blank">Źródło danych</a></footer>
+<footer class="site-footer">Exchange Rates <span>•</span> © Passionate Programmers <span>•</span> Kursy orientacyjne <span>•</span> <a id="attribution" rel="noopener noreferrer" target="_blank">Źródło danych</a> <span>•</span> <a href="/admin">Admin</a></footer>
+<div id="currencyBackdrop" class="menu-backdrop" hidden></div>
+<div id="currencyMenu" class="currency-menu" role="dialog" aria-modal="false" aria-labelledby="currencyMenuTitle" hidden>
+  <div class="menu-head">
+    <span id="currencyMenuTitle">Wybierz walutę</span>
+    <button type="button" id="currencyMenuClose" class="menu-close" aria-label="Zamknij"><i data-icon="close"></i></button>
+  </div>
+  <label class="menu-search">
+    <i data-icon="search"></i>
+    <input id="currencySearch" type="search" placeholder="Szukaj kodu lub nazwy…" autocomplete="off" spellcheck="false" aria-label="Szukaj waluty">
+  </label>
+  <div id="currencyOptions" class="menu-list" role="listbox" aria-labelledby="currencyMenuTitle"></div>
+  <p id="currencyNoMatch" class="menu-empty" hidden>Brak pasujących walut.</p>
+</div>
 </body></html>

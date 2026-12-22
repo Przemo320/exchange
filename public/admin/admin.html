@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#121212">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Exchange Rates</title>
+  <link rel="icon" type="image/webp" href="/icon.webp">
+  <link rel="stylesheet" href="/admin-assets/admin.css?v=1.0">
+  <script src="/admin-assets/admin.js?v=1.0" defer></script>
+</head>
+<body>
+  <header class="site-header"><div class="bar">
+    <a class="brand" href="/"><img src="/icon.webp" alt="" width="52" height="52">Exchange Rates</a>
+    <nav aria-label="Nawigacja">
+      <a href="/" class="site-nav-link"><i data-icon="chart"></i><span>Kursy</span></a>
+      <a href="/admin" class="site-nav-link" aria-current="page"><i data-icon="shield"></i><span>Panel admina</span></a>
+    </nav>
+    <button id="logoutBtn" class="button-quiet" type="button" hidden><i data-icon="logout"></i><span>Wyloguj</span></button>
+  </div></header>
+
+  <p id="sessionNotice" class="session-notice" role="status">Sprawdzanie sesji…</p>
+
+  <main>
+    <section id="loginSection" class="login-wrap" hidden>
+      <section class="intro-side">
+        <span class="eyebrow">Panel administratora</span>
+        <h1>Centrum kontroli</h1>
+        <ul role="list" class="feature-steps">
+          <li>
+            <i data-icon="bell"></i>
+            <div><strong>Test powiadomień FCM</strong><p>Wyślij próbny alert na temat wybranej waluty (np. currency_EUR).</p></div>
+          </li>
+          <li>
+            <i data-icon="refresh"></i>
+            <div><strong>Synchronizacja kursów</strong><p>Sprawdź stan pobierania i wymuś próbę z poszanowaniem limitu 1 h.</p></div>
+          </li>
+          <li>
+            <i data-icon="server"></i>
+            <div><strong>Diagnostyka i alerty</strong><p>Zweryfikuj połączenie z Firebase oraz historię wysłanych powiadomień.</p></div>
+          </li>
+        </ul>
+      </section>
+
+      <div class="login-card">
+        <h2 class="card-title"><i data-icon="shield"></i>Zaloguj się</h2>
+        <form id="loginForm">
+          <div id="usernameGroup" hidden>
+            <label for="adminUsername">Login</label>
+            <div class="field"><i data-icon="user"></i><input id="adminUsername" name="username" type="text" autocomplete="username" placeholder="admin" maxlength="64"></div>
+          </div>
+          <label for="adminSecret" id="secretLabel">Token lub hasło administratora</label>
+          <div class="field">
+            <i data-icon="lock"></i>
+            <input id="adminSecret" name="password" type="password" autocomplete="current-password" placeholder="Wpisz ADMIN_TOKEN" maxlength="256" required>
+            <button id="revealBtn" class="reveal" type="button" aria-label="Pokaż hasło" aria-pressed="false"><i data-icon="eye"></i></button>
+          </div>
+          <p id="loginHint" class="field-hint">Użyj wartości zmiennej ADMIN_TOKEN ustawionej na Render.</p>
+          <button id="loginBtn" type="submit" class="button-accent full-width">Zaloguj się <i data-icon="arrowRight"></i></button>
+          <p id="loginStatus" class="form-status" role="status" aria-live="polite"></p>
+        </form>
+        <a class="shortcut" href="/">
+          <i data-icon="chart"></i>
+          <span>Wróć do kursów walut<small>Publiczna tabela, wykres i przelicznik</small></span>
+          <i data-icon="chevronRight"></i>
+        </a>
+      </div>
+    </section>
+
+    <div id="adminPanel" class="dashboard" hidden>
+      <div class="page-heading">
+        <div>
+          <span class="eyebrow">Panel administratora</span>
+          <h1>Zarządzanie serwerem</h1>
+        </div>
+        <div class="heading-meta">
+          <span class="session-badge" id="fcmBadge"><span class="dot" aria-hidden="true"></span><span id="adminUser"></span></span>
+          <span class="clock"><i data-icon="clock"></i><time id="localTime">--:--</time></span>
+        </div>
+      </div>
+
+      <p id="globalStatus" class="form-status global-status" role="status" aria-live="polite"></p>
+
+      <section class="stats-grid" aria-label="Podsumowanie serwera">
+        <div class="stat-item"><small>Baza danych</small><strong id="statDb">—</strong><span id="statSnaps" class="stat-sub">Snapshotów: —</span></div>
+        <div class="stat-item"><small>Firebase FCM</small><strong id="statFcm">—</strong><span id="statProject" class="stat-sub">—</span></div>
+        <div class="stat-item"><small>Wykryte alerty</small><strong id="statAlerts">—</strong><span id="statPushed" class="stat-sub">Wysłanych FCM: —</span></div>
+        <div class="stat-item"><small>Próg alertu</small><strong id="statThreshold">—</strong><span id="statCurrencies" class="stat-sub">Waluty: —</span></div>
+      </section>
+
+      <div class="admin-grid">
+        <section class="card">
+          <h2 class="card-title"><i data-icon="bell"></i>Test powiadomień FCM</h2>
+          <p class="muted">Wysyła próbny komunikat wyłącznie na temat wybranej waluty — otrzymają go tylko urządzenia z tą walutą w ulubionych.</p>
+
+          <form id="pushForm">
+            <label for="pushCurrencyBtn">Waluta docelowa (temat FCM)</label>
+            <div class="push-picker-row">
+              <button type="button" class="picker" id="pushCurrencyBtn" aria-haspopup="listbox" aria-expanded="false" aria-label="Wybierz walutę">
+                <img id="pushFlag" src="/flags/EUR.png" alt="">
+                <span class="picker-copy"><b id="pushCodeText">EUR</b><small id="pushNameText">euro</small></span>
+                <i data-icon="arrow"></i>
+              </button>
+              <code id="topicPreview" class="topic-chip">currency_EUR</code>
+            </div>
+
+            <label>Kierunek testu</label>
+            <div class="modes" role="group" aria-label="Kierunek testu">
+              <button type="button" id="dirUp" class="mode-btn" aria-pressed="true">↑ Wzrost</button>
+              <button type="button" id="dirDown" class="mode-btn" aria-pressed="false">↓ Spadek</button>
+            </div>
+
+            <label for="pushTitle">Tytuł (opcjonalnie)</label>
+            <input id="pushTitle" type="text" maxlength="80" placeholder="Domyślnie: [TEST] EUR ↑ +1,25%">
+
+            <label for="pushBody">Treść (opcjonalnie)</label>
+            <input id="pushBody" type="text" maxlength="200" placeholder="Domyślnie: aktualny kurs z serwera">
+
+            <div class="notif-preview" aria-label="Podgląd powiadomienia">
+              <div class="notif-head"><img src="/icon.webp" alt="" width="18" height="18"><span>Exchange Rates</span><small id="previewTopic">currency_EUR</small></div>
+              <strong id="previewTitle">[TEST] EUR ↑ +1,25%</strong>
+              <p id="previewBody">Test powiadomienia z panelu administratora</p>
+            </div>
+
+            <button id="sendPushBtn" type="submit" class="button-accent full-width"><i data-icon="send"></i><span>Wyślij testowy push</span></button>
+            <p id="pushStatus" class="form-status" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title"><i data-icon="server"></i>Synchronizacja i stan</h2>
+          <p class="muted">Podgląd statusu serwera, ostatniej aktualizacji oraz konfiguracji Firebase.</p>
+
+          <dl id="diagList" class="diag-list"></dl>
+
+          <div class="card-actions">
+            <button id="syncBtn" type="button" class="button-accent"><i data-icon="refresh"></i><span>Sprawdź synchronizację</span></button>
+            <button id="reloadBtn" type="button" class="button-outline">Odśwież panel</button>
+          </div>
+          <p id="syncStatus" class="form-status" role="status" aria-live="polite"></p>
+        </section>
+      </div>
+
+      <section class="card alerts-card">
+        <div class="section-heading">
+          <h2 class="card-title"><i data-icon="list"></i>Historia alertów i wysyłek FCM</h2>
+          <span id="alertsCount" class="count-pill">0</span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Waluta</th>
+                <th>Zmiana</th>
+                <th>Kurs</th>
+                <th>Poprzedni</th>
+                <th>Wykryto</th>
+                <th>FCM</th>
+              </tr>
+            </thead>
+            <tbody id="alertsBody"></tbody>
+          </table>
+        </div>
+        <p id="alertsEmpty" class="empty" hidden>Brak zapisanych alertów w bazie danych.</p>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">Exchange Rates <span>•</span> Panel administratora <span>•</span> <a href="/">Powrót do kursów</a></footer>
+
+  <div id="currencyBackdrop" class="menu-backdrop" hidden></div>
+  <div id="currencyMenu" class="currency-menu" role="dialog" aria-modal="false" aria-labelledby="currencyMenuTitle" hidden>
+    <div class="menu-head">
+      <span id="currencyMenuTitle">Wybierz walutę</span>
+      <button type="button" id="currencyMenuClose" class="menu-close" aria-label="Zamknij"><i data-icon="close"></i></button>
+    </div>
+    <label class="menu-search">
+      <i data-icon="search"></i>
+      <input id="currencySearch" type="search" placeholder="Szukaj kodu lub nazwy…" autocomplete="off" spellcheck="false" aria-label="Szukaj waluty">
+    </label>
+    <div id="currencyOptions" class="menu-list" role="listbox" aria-labelledby="currencyMenuTitle"></div>
+    <p id="currencyNoMatch" class="menu-empty" hidden>Brak pasujących walut.</p>
+  </div>
+  <noscript><p class="session-notice">Włącz JavaScript, aby korzystać z panelu administratora.</p></noscript>
+</body>
+</html>

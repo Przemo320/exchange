@@ -23,6 +23,14 @@ function pgConfig(raw) {
   };
 }
 
+function hourlySeries(snapshots, code, base) {
+  return snapshots.reverse().flatMap(({ fetchedAt, effectiveDate, rates }) => {
+    const mid = rates[code] / rates[base];
+    return Number.isFinite(mid) && mid > 0
+      ? [{ effectiveDate, fetchedAt, mid: Number(mid.toPrecision(12)) }] : [];
+  });
+}
+
 function buildDailySeries(snapshots, code, base, days) {
   const byDate = new Map();
   for (const snap of snapshots) {
@@ -41,17 +49,21 @@ function buildDailySeries(snapshots, code, base, days) {
     if (Number.isFinite(codeMid) && Number.isFinite(baseMid) && codeMid > 0 && baseMid > 0) {
       points.push({
         effectiveDate,
-        mid: Number((codeMid / baseMid).toFixed(6)),
+        mid: Number((codeMid / baseMid).toPrecision(12)),
       });
     }
   }
-  return points.slice(-Math.max(1, Math.min(90, days)));
+  return points.slice(-Math.max(1, Math.min(45, days)));
 }
 
 export async function createStore(env = process.env) {
-  if (env.DATABASE_URL) {
+  if ((env.RENDER === 'true' || env.RENDER_EXTERNAL_URL) && !env.DATABASE_URL?.trim()) {
+    throw new Error('Na Render ustaw DATABASE_URL z osobnego projektu Neon.');
+  }
+  if (env.DATABASE_URL?.trim()) {
     const { Pool } = await import('pg');
     const pool = new Pool(pgConfig(env.DATABASE_URL));
+    pool.on('error', (err) => console.error('PostgreSQL:', err.code || 'connection_error'));
     await pool.query(`
       CREATE TABLE IF NOT EXISTS currency_snapshots (
         id BIGSERIAL PRIMARY KEY,
@@ -60,6 +72,12 @@ export async function createStore(env = process.env) {
         source TEXT NOT NULL,
         rates JSONB NOT NULL
       );
+      ALTER TABLE currency_snapshots ADD COLUMN IF NOT EXISTS source_at BIGINT;
+      ALTER TABLE currency_snapshots ADD COLUMN IF NOT EXISTS quote_meta JSONB;
+      CREATE TABLE IF NOT EXISTS currency_sync (
+        singleton INTEGER PRIMARY KEY CHECK (singleton=1), attempted_at BIGINT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS currency_archive (effective_date TEXT PRIMARY KEY, rates JSONB NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_currency_snapshots_fetched_at ON currency_snapshots(fetched_at DESC);
       CREATE TABLE IF NOT EXISTS currency_alerts (
         id TEXT PRIMARY KEY,
@@ -77,9 +95,11 @@ export async function createStore(env = process.env) {
 
     const rowToSnap = (r) => r ? ({
       fetchedAt: Number(r.fetched_at),
+      sourceAt: r.source_at == null ? null : Number(r.source_at),
       effectiveDate: r.effective_date,
       source: r.source,
       rates: r.rates,
+      meta: r.quote_meta ?? {},
     }) : null;
 
     const rowToAlert = (r) => ({
@@ -95,40 +115,63 @@ export async function createStore(env = process.env) {
     });
 
     return {
+      backend: 'postgresql',
+      async lastAttempt() {
+        const { rows } = await pool.query('SELECT attempted_at FROM currency_sync WHERE singleton=1');
+        return Number(rows[0]?.attempted_at || 0);
+      },
+      async claimAttempt(now, interval) {
+        const result = await pool.query(
+          `INSERT INTO currency_sync(singleton, attempted_at) VALUES (1,$1)
+           ON CONFLICT(singleton) DO UPDATE SET attempted_at=EXCLUDED.attempted_at
+           WHERE currency_sync.attempted_at <= $2`, [now, now - interval]);
+        return result.rowCount === 1;
+      },
       async saveSnapshot(snap) {
-        await pool.query(
-          'INSERT INTO currency_snapshots (fetched_at, effective_date, source, rates) VALUES ($1, $2, $3, $4)',
-          [snap.fetchedAt, snap.effectiveDate, snap.source, snap.rates],
-        );
+        const conn = await pool.connect();
+        try {
+          await conn.query('BEGIN');
+          await conn.query(
+            'INSERT INTO currency_snapshots (fetched_at, effective_date, source, source_at, rates, quote_meta) VALUES ($1,$2,$3,$4,$5,$6)',
+            [snap.fetchedAt, snap.effectiveDate, snap.source, snap.sourceAt ?? null, snap.rates, snap.meta ?? {}]);
+          if (snap.history?.length) {
+            await conn.query(`INSERT INTO currency_archive(effective_date,rates)
+              SELECT entry->>'effectiveDate', entry->'rates' FROM jsonb_array_elements($1::jsonb) entry
+              ON CONFLICT DO NOTHING`, [JSON.stringify(snap.history)]);
+          }
+          await conn.query('COMMIT');
+        } catch (e) {
+          await conn.query('ROLLBACK');
+          throw e;
+        } finally { conn.release(); }
       },
       async getLatestSnapshot() {
-        const { rows } = await pool.query(
-          'SELECT fetched_at, effective_date, source, rates FROM currency_snapshots ORDER BY fetched_at DESC LIMIT 1',
-        );
+        const { rows } = await pool.query('SELECT * FROM currency_snapshots ORDER BY fetched_at DESC LIMIT 1');
         return rowToSnap(rows[0]);
       },
       async getSnapshotCount() {
         const { rows } = await pool.query('SELECT COUNT(*)::int AS cnt FROM currency_snapshots');
         return rows[0]?.cnt ?? 0;
       },
-      async getBaselineSnapshot(targetMs, beforeMs) {
+      async getBaselineSnapshot(targetMs, source) {
         const { rows } = await pool.query(
-          'SELECT fetched_at, effective_date, source, rates FROM currency_snapshots WHERE fetched_at <= $1 ORDER BY fetched_at DESC LIMIT 1',
-          [targetMs],
-        );
-        if (rows[0]) return rowToSnap(rows[0]);
-        const fallback = await pool.query(
-          'SELECT fetched_at, effective_date, source, rates FROM currency_snapshots WHERE fetched_at < $1 ORDER BY fetched_at ASC LIMIT 1',
-          [beforeMs],
-        );
-        return rowToSnap(fallback.rows[0]);
+          `SELECT * FROM currency_snapshots WHERE fetched_at BETWEEN $1 AND $2 AND source=$3
+           ORDER BY ABS(fetched_at - $4::bigint) LIMIT 1`,
+          [targetMs - 1800000, targetMs + 1800000, source, targetMs]);
+        return rowToSnap(rows[0]);
+      },
+      async getHourlySeries(code, base, endMs) {
+        const { rows } = await pool.query(
+          'SELECT * FROM currency_snapshots WHERE fetched_at BETWEEN $1 AND $2 ORDER BY fetched_at DESC LIMIT 25',
+          [endMs - 86400000, endMs]);
+        return hourlySeries(rows.map(rowToSnap), code, base);
       },
       async getHistorySeries(code, base, days = 14) {
-        const sinceMs = Date.now() - Math.max(days + 10, 30) * 86400000;
         const { rows } = await pool.query(
-          'SELECT fetched_at, effective_date, source, rates FROM currency_snapshots WHERE fetched_at >= $1 ORDER BY fetched_at ASC',
-          [sinceMs],
-        );
+          `SELECT DISTINCT ON (effective_date) effective_date, fetched_at, rates FROM (
+             SELECT effective_date, fetched_at, rates FROM currency_snapshots
+             UNION ALL SELECT effective_date, 0, rates FROM currency_archive
+           ) all_rates ORDER BY effective_date DESC, fetched_at DESC LIMIT $1`, [days]);
         return buildDailySeries(rows.map(rowToSnap), code, base, days);
       },
       async getLastAlertTimestamps() {
@@ -161,6 +204,7 @@ export async function createStore(env = process.env) {
       },
       async prune(snapshotsBeforeMs, alertsBeforeMs) {
         await pool.query('DELETE FROM currency_snapshots WHERE fetched_at < $1', [snapshotsBeforeMs]);
+        await pool.query('DELETE FROM currency_archive WHERE effective_date < $1', [new Date(snapshotsBeforeMs).toISOString().slice(0,10)]);
         await pool.query('DELETE FROM currency_alerts WHERE detected_at < $1', [alertsBeforeMs]);
       },
       close: () => pool.end(),
@@ -174,6 +218,11 @@ export async function createStore(env = process.env) {
   const db = new DatabaseSync(file);
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS currency_sync (
+      singleton INTEGER PRIMARY KEY CHECK (singleton=1), attempted_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS currency_archive (effective_date TEXT PRIMARY KEY, rates TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS currency_snapshots (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       fetched_at INTEGER NOT NULL,
@@ -196,12 +245,26 @@ export async function createStore(env = process.env) {
     CREATE INDEX IF NOT EXISTS idx_alerts_detected_at ON currency_alerts(detected_at DESC);
   `);
 
-  const insSnap = db.prepare('INSERT INTO currency_snapshots (fetched_at, effective_date, source, rates) VALUES (?, ?, ?, ?)');
-  const selLatest = db.prepare('SELECT fetched_at, effective_date, source, rates FROM currency_snapshots ORDER BY fetched_at DESC LIMIT 1');
+  if (!db.prepare('PRAGMA table_info(currency_snapshots)').all().some(col => col.name === 'source_at')) {
+    db.exec('ALTER TABLE currency_snapshots ADD COLUMN source_at INTEGER');
+  }
+  if (!db.prepare('PRAGMA table_info(currency_snapshots)').all().some(col => col.name === 'quote_meta')) {
+    db.exec('ALTER TABLE currency_snapshots ADD COLUMN quote_meta TEXT');
+  }
+  const attempt = db.prepare('SELECT attempted_at FROM currency_sync WHERE singleton=1');
+  const claim = db.prepare(`INSERT INTO currency_sync(singleton,attempted_at) VALUES (1,?)
+    ON CONFLICT(singleton) DO UPDATE SET attempted_at=excluded.attempted_at WHERE attempted_at <= ?`);
+  const insSnap = db.prepare('INSERT INTO currency_snapshots (fetched_at, effective_date, source, source_at, rates, quote_meta) VALUES (?, ?, ?, ?, ?, ?)');
+  const insDay = db.prepare('INSERT OR IGNORE INTO currency_archive(effective_date,rates) VALUES (?,?)');
+  const selLatest = db.prepare('SELECT * FROM currency_snapshots ORDER BY fetched_at DESC LIMIT 1');
   const selCount = db.prepare('SELECT COUNT(*) AS cnt FROM currency_snapshots');
-  const selBaseTarget = db.prepare('SELECT fetched_at, effective_date, source, rates FROM currency_snapshots WHERE fetched_at <= ? ORDER BY fetched_at DESC LIMIT 1');
-  const selBaseOldest = db.prepare('SELECT fetched_at, effective_date, source, rates FROM currency_snapshots WHERE fetched_at < ? ORDER BY fetched_at ASC LIMIT 1');
-  const selHistory = db.prepare('SELECT fetched_at, effective_date, source, rates FROM currency_snapshots WHERE fetched_at >= ? ORDER BY fetched_at ASC');
+  const selBase = db.prepare('SELECT * FROM currency_snapshots WHERE fetched_at BETWEEN ? AND ? AND source=? ORDER BY ABS(fetched_at - ?) LIMIT 1');
+  const selHistory = db.prepare(`SELECT effective_date, fetched_at, rates FROM (
+    SELECT *, ROW_NUMBER() OVER (PARTITION BY effective_date ORDER BY fetched_at DESC) AS rank FROM (
+      SELECT effective_date, fetched_at, rates FROM currency_snapshots
+      UNION ALL SELECT effective_date, 0 AS fetched_at, rates FROM currency_archive
+    )
+  ) WHERE rank=1 ORDER BY effective_date DESC LIMIT ?`);
   const selLastAlerts = db.prepare('SELECT code, direction, MAX(detected_at) AS last_at FROM currency_alerts GROUP BY code, direction');
   const insAlert = db.prepare('INSERT OR IGNORE INTO currency_alerts (id, code, direction, previous_mid, current_mid, change_pct, base, detected_at, pushed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const delSnaps = db.prepare('DELETE FROM currency_snapshots WHERE fetched_at < ?');
@@ -211,7 +274,9 @@ export async function createStore(env = process.env) {
     fetchedAt: Number(r.fetched_at),
     effectiveDate: r.effective_date,
     source: r.source,
+    sourceAt: r.source_at == null ? null : Number(r.source_at),
     rates: JSON.parse(r.rates),
+    meta: JSON.parse(r.quote_meta ?? '{}'),
   }) : null;
 
   const rowToAlert = (r) => ({
@@ -227,22 +292,32 @@ export async function createStore(env = process.env) {
   });
 
   return {
+    backend: 'sqlite',
+    lastAttempt() { return Number(attempt.get()?.attempted_at ?? 0); },
+    claimAttempt(now, interval) { return claim.run(now, now - interval).changes === 1; },
     saveSnapshot(snap) {
-      insSnap.run(snap.fetchedAt, snap.effectiveDate, snap.source, JSON.stringify(snap.rates));
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        insSnap.run(snap.fetchedAt, snap.effectiveDate, snap.source, snap.sourceAt ?? null, JSON.stringify(snap.rates), JSON.stringify(snap.meta ?? {}));
+        for (const day of snap.history || []) insDay.run(day.effectiveDate, JSON.stringify(day.rates));
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
     },
-    getLatestSnapshot() {
-      return rowToSnap(selLatest.get());
+    getLatestSnapshot() { return rowToSnap(selLatest.get()); },
+    getSnapshotCount() { return Number(selCount.get()?.cnt ?? 0); },
+    getBaselineSnapshot(targetMs, source) {
+      return rowToSnap(selBase.get(targetMs - 1800000, targetMs + 1800000, source, targetMs));
     },
-    getSnapshotCount() {
-      return Number(selCount.get()?.cnt ?? 0);
-    },
-    getBaselineSnapshot(targetMs, beforeMs) {
-      return rowToSnap(selBaseTarget.get(targetMs) || selBaseOldest.get(beforeMs));
+    getHourlySeries(code, base, endMs) {
+      const rows = db.prepare('SELECT * FROM currency_snapshots WHERE fetched_at BETWEEN ? AND ? ORDER BY fetched_at DESC LIMIT 25')
+        .all(endMs - 86400000, endMs);
+      return hourlySeries(rows.map(rowToSnap), code, base);
     },
     getHistorySeries(code, base, days = 14) {
-      const sinceMs = Date.now() - Math.max(days + 10, 30) * 86400000;
-      const rows = selHistory.all(sinceMs).map(rowToSnap);
-      return buildDailySeries(rows, code, base, days);
+      return buildDailySeries(selHistory.all(days).map(rowToSnap), code, base, days);
     },
     getLastAlertTimestamps() {
       const map = new Map();
@@ -275,6 +350,7 @@ export async function createStore(env = process.env) {
     },
     prune(snapshotsBeforeMs, alertsBeforeMs) {
       delSnaps.run(snapshotsBeforeMs);
+      db.prepare('DELETE FROM currency_archive WHERE effective_date < ?').run(new Date(snapshotsBeforeMs).toISOString().slice(0,10));
       delAlerts.run(alertsBeforeMs);
     },
     close() {

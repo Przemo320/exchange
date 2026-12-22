@@ -1,178 +1,328 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { TRACKED_CURRENCIES } from '../src/currencies.js';
 import { evaluateRateAlerts } from '../src/alerts.js';
-import { fetchLatestRates, invertRatesToPlnMid } from '../src/rates.js';
+import { HOUR, fetchLatestRates, parseLive } from '../src/rates.js';
 import { createStore } from '../src/store.js';
 import { createServer, createSyncController } from '../src/server.js';
 
-test('invertRatesToPlnMid inverts foreign-per-PLN values and keeps PLN=1', () => {
-  const inverted = invertRatesToPlnMid({
-    EUR: 0.25,
-    USD: 0.2,
-    UNKNOWN: 99,
-  });
-  assert.equal(inverted.PLN, 1.0);
-  assert.equal(inverted.EUR, 4.0);
-  assert.equal(inverted.USD, 5.0);
-  assert.equal(inverted.UNKNOWN, undefined);
-});
+const start = Date.UTC(2026, 11, 18, 12);
+const key = 'example-key-for-tests';
+const env = { EXCHANGERATES_API_KEY: key, ADMIN_TOKEN: 'test-secret', FETCH_INTERVAL_MS: '1' };
+function live(now = start, eur = 0.8) {
+  return { success: true, data: { as_of: new Date(now).toISOString(), base: 'USD', freshness: 'current',
+    rates: { ...Object.fromEntries(TRACKED_CURRENCIES.filter(c => c !== 'USD').map(code => [code, 1])),
+      EUR: eur, PLN: 4, JPY: 160, IDR: 16500, XDR: 0.9 } } };
+}
 
-test('fetchLatestRates uses open.er-api.com and falls back to Frankfurter on error', async () => {
-  const mockPrimary = async () =>
-    new Response(
-      JSON.stringify({
-        result: 'success',
-        time_last_update_unix: 1797890000,
-        rates: {
-          EUR: 0.25, USD: 0.25, GBP: 0.2, CHF: 0.22, JPY: 40,
-          CAD: 0.35, AUD: 0.4, CZK: 6, SEK: 2.5, NOK: 2.7, UAH: 10,
-        },
-      }),
-      { status: 200 },
-    );
-  const res1 = await fetchLatestRates({ fetchImpl: mockPrimary });
-  assert.equal(res1.source, 'open.er-api.com');
-  assert.equal(res1.rates.EUR, 4.0);
-  assert.equal(res1.rates.UAH, 0.1);
-
-  const mockFallback = async (url) => {
-    if (String(url).includes('open.er-api.com')) {
-      return new Response('rate limit', { status: 429 });
-    }
-    return new Response(
-      JSON.stringify({
-        date: '2026-12-21',
-        rates: {
-          EUR: 0.24, USD: 0.26, GBP: 0.2, CHF: 0.22, JPY: 40,
-          CAD: 0.35, AUD: 0.4, CZK: 6, SEK: 2.5, NOK: 2.7,
-        },
-      }),
-      { status: 200 },
-    );
-  };
-  const res2 = await fetchLatestRates({
-    fetchImpl: mockFallback,
-    previousRates: res1.rates,
-  });
-  assert.equal(res2.source, 'api.frankfurter.dev');
-  assert.equal(res2.effectiveDate, '2026-12-21');
-  assert.ok(res2.rates.UAH === 0.1, 'missing currency preserved from previousRates');
-});
-
-test('evaluateRateAlerts triggers rises/drops, skips PLN, and respects cooldown', () => {
-  const now = 10_000_000;
-  const baseline = { PLN: 1.0, EUR: 4.0, USD: 3.5, GBP: 5.0, CHF: 4.5 };
-  const current = { PLN: 1.0, EUR: 4.1, USD: 3.4, GBP: 5.02, CHF: 4.6 };
-
-  const last = new Map([['CHF_up', now - 1000]]);
-  const alerts = evaluateRateAlerts({
-    currentRates: current,
-    baselineRates: baseline,
-    lastAlertByKey: last,
-    now,
-    thresholdPct: 1.5,
-    cooldownMs: 3600_000,
-  });
-
-  const codes = alerts.map((a) => `${a.code}:${a.direction}`);
-  assert.deepEqual(codes.sort(), ['EUR:up', 'USD:down']);
-  assert.equal(alerts.find((a) => a.code === 'EUR').changePct, 2.5);
-});
-
-test('hourly sync, REST endpoints, history cross-rates, alerts filtering, and admin auth', async (t) => {
+function daily(stamp = start) {
+  return { success: true, data: { as_of: new Date(stamp).toISOString().slice(0,10)+'T00:00:00Z',
+    base: 'PLN', rates: { UAH: 10, ISK: 33, EUR: 9 }, fallback_dates: { ISK: '2026-12-17' } } };
+}
+async function memory(t) {
   const store = await createStore({ SQLITE_PATH: ':memory:' });
   t.after(() => store.close());
-
-  const pushed = [];
-  let callCount = 0;
-  const mockFetch = async () => {
-    callCount++;
-    const eurPerPln = callCount === 1 ? 0.25 : 0.24; // 4.00 -> 4.1667 (+4.17%)
-    const usdPerPln = callCount === 1 ? 0.25 : 0.26; // 4.00 -> 3.8462 (-3.85%)
-    return new Response(
-      JSON.stringify({
-        result: 'success',
-        time_last_update_unix: Math.floor(Date.now() / 1000),
-        rates: {
-          EUR: eurPerPln, USD: usdPerPln, GBP: 0.2, CHF: 0.22, JPY: 40,
-          CAD: 0.35, AUD: 0.4, CZK: 6, SEK: 2.5, NOK: 2.7,
-        },
-      }),
-      { status: 200 },
-    );
-  };
-
-  // Seed baseline snapshot from 24h ago.
-  const sync = createSyncController({
-    store,
-    env: {
-      FETCH_INTERVAL_MS: '3600000',
-      ALERT_THRESHOLD_PCT: '1.0',
-      ALERT_COOLDOWN_MS: '21600000',
-      ADMIN_TOKEN: 'secret-token-123',
-    },
-    fetchImpl: mockFetch,
-    sendPush: async (alert) => {
-      pushed.push(alert.code);
-      return true;
-    },
-  });
-
-  // First sync stores initial snapshot.
-  const first = await sync.syncNow();
-  assert.equal(first.skipped, false);
-  assert.equal(callCount, 1);
-
-  // Calling syncNow again within 1h MUST skip upstream fetch.
-  const skipped = await sync.syncNow();
-  assert.equal(skipped.skipped, true);
-  assert.equal(callCount, 1);
-
-  const server = createServer({
-    store,
-    sync,
-    env: { ADMIN_TOKEN: 'secret-token-123' },
-  });
+  return store;
+}
+async function serve(t, store, sync, config = env) {
+  const server = createServer({ store, sync, env: config });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => server.close());
-  const base = `http://127.0.0.1:${server.address().port}`;
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return (path, init) => fetch('http://127.0.0.1:' + server.address().port + path, init);
+}
+const post = { method: 'POST', headers: { authorization: 'Bearer test-secret' } };
 
-  assert.equal(await (await fetch(`${base}/ping`)).text(), 'OK');
-  assert.equal((await (await fetch(`${base}/health`)).json()).ok, true);
-  assert.equal((await fetch(`${base}/`)).status, 200);
+test('USD quotes convert to PLN with precision, no untracked symbols', () => {
+  const snap = parseLive(live(), start);
+  assert.equal(snap.sourceAt, start);
+  assert.equal(Object.keys(snap.rates).length, 32);
+  assert.equal(snap.rates.PLN, 1);
+  assert.equal(snap.rates.USD, 4);
+  assert.equal(snap.rates.EUR, 5);
+  assert.equal(snap.rates.JPY, 0.025);
+  assert.ok(Math.abs(snap.rates.IDR - 4/16500) < 1e-12);
+  assert.equal(snap.rates.XDR, undefined);
+});
 
-  // Unauthorized manual fetch must return 401.
-  assert.equal((await fetch(`${base}/api/admin/fetch`, { method: 'POST' })).status, 401);
+test('reject incomplete tables, negative, zero, non-numeric and wrong base', () => {
+  for (const bad of [0, -1, null, NaN, Infinity, '0.89', undefined]) {
+    const payload = live();
+    payload.data.rates.EUR = bad;
+    assert.throws(() => parseLive(payload, start));
+  }
+  for (const patch of [{base:'EUR'}, {as_of:'bad'}, {as_of:new Date(start+HOUR).toISOString()},
+      {freshness:'unknown'}, {rates:{}}]) {
+    const payload = live();
+    Object.assign(payload.data,patch);
+    assert.throws(() => parseLive(payload, start));
+  }
+  assert.throws(() => parseLive({...live(),success:false},start));
+});
 
-  // Authorized manual fetch triggers second snapshot & detects EUR/USD alerts.
-  const adminRes = await fetch(`${base}/api/admin/fetch`, {
-    method: 'POST',
-    headers: { Authorization: 'Bearer secret-token-123' },
-  });
-  assert.equal(adminRes.status, 200);
-  const adminJson = await adminRes.json();
-  assert.equal(adminJson.alertsTriggered, 2);
-  assert.deepEqual(pushed.sort(), ['EUR', 'USD']);
+test('missing key never contacts a different provider or claims an hour',async t=>{
+  const store=await memory(t);
+  let count=0;
+  const sync=createSyncController({env:{}, store, now:()=>start, fetchImpl:async()=>{count++}});
+  await assert.rejects(sync.syncNow(),/EXCHANGERATES_API_KEY/);
+  assert.equal(count,0);
+  assert.equal(await store.lastAttempt(),0);
+  assert.equal((await sync.read()).data,null);
+});
 
-  // /api/rates returns inverted mid + 24h changes.
-  const ratesJson = await (await fetch(`${base}/api/rates`)).json();
-  assert.equal(ratesJson.base, 'PLN');
-  const eur = ratesJson.rates.find((r) => r.code === 'EUR');
-  assert.ok(Math.abs(eur.mid - 4.16666667) < 0.0001);
-  assert.ok(eur.change24hPct > 4.0);
+test('one combined daily request for omitted symbols, persisted dates, no mixing of bases',async t=>{
+  const store=await memory(t);
+  const calls=[];
+  let stamp=start;
+  const params={store,env,now:()=>stamp,fetchImpl:async(url,options)=>{
+    const u=new URL(url);
+    calls.push({url:u,key:options.headers['X-API-Key']});
+    if (u.pathname.includes('/live/')) {
+      const fx=live(stamp);
+      delete fx.data.rates.UAH;
+      delete fx.data.rates.ISK;
+      return Response.json(fx);
+    }
+    const fallback=daily(stamp);
+    if(stamp>start) delete fallback.data.rates.ISK;
+    return Response.json(fallback);
+  }};
+  const sync=createSyncController(params);
+  await Promise.all([sync.syncNow(),sync.syncNow()]);
+  const restart=createSyncController(params);
+  assert.equal((await restart.syncNow()).skipped,true);
+  const {data}=await restart.read();
+  assert.equal(calls.length,2);
+  assert.ok(calls.every(c=>c.key===key && c.url.origin==='https://api.exchangerates.dev'));
+  assert.equal(calls[1].url.pathname,'/v1/rates/latest/PLN');
+  assert.equal(calls[1].url.searchParams.get('symbols'),'UAH,ISK');
+  assert.equal(data.source,'exchangerates.dev');
+  assert.equal(data.rates.length,32);
+  assert.equal(data.rates.find(r=>r.code==='UAH').mid,.1);
+  assert.equal(data.rates.find(r=>r.code==='EUR').mid,5);
+  assert.equal(data.rates.find(r=>r.code==='ISK').dailyDate,'2026-12-17');
+  assert.deepEqual(data.dailyDates,{UAH:'2026-12-18',ISK:'2026-12-17'});
+  stamp+=HOUR;
+  await assert.rejects(restart.syncNow(),/ISK/);
+  assert.equal((await restart.read()).data.fetchedAt,start);
+  assert.equal((await restart.read()).data.stale,true);
+  assert.equal((await restart.syncNow()).skipped,true);
+  assert.equal(calls.length,4);
+});
 
-  // /api/alerts filters by favorite currency codes.
-  const alertsEur = await (await fetch(`${base}/api/alerts?codes=EUR`)).json();
-  assert.equal(alertsEur.alerts.length, 1);
-  assert.equal(alertsEur.alerts[0].code, 'EUR');
+test('delayed feed remains marked as stale after restart',async t=>{
+  const store=await memory(t);
+  const body=live(start-HOUR);
+  body.data.freshness='delayed';
+  const params={env,store,now:()=>start,fetchImpl:async()=>Response.json(body)};
+  await createSyncController(params).syncNow();
+  const {data}=await createSyncController(params).read();
+  assert.equal(data.stale,true);
+  assert.equal(data.delayed,true);
+  assert.equal(data.sourceAt,start-HOUR);
+});
 
-  // /api/history computes cross rate.
-  const hist = await (await fetch(`${base}/api/history/EUR?base=USD&days=14`)).json();
-  assert.equal(hist.code, 'EUR');
-  assert.equal(hist.base, 'USD');
-  assert.equal(hist.points.length, 1);
-  assert.ok(hist.points[0].mid > 1.0);
+test('no URL with secret in errors, no redirects or automatic retry', async () => {
+  let count = 0;
+  await assert.rejects(() => fetchLatestRates({ env, fetchImpl: async (url, opts) => {
+    count++;
+    assert.equal(opts.redirect,'error');
+    throw new Error(url);
+  }}), err => !String(err).includes(key));
+  assert.equal(count, 1);
+});
+
+test('alerts respect cooldown and direction', () => {
+  const result = evaluateRateAlerts({ currentRates: { PLN:1, USD:4, GBP:5.2, EUR:4.7 },
+    baselineRates: { PLN:1, USD:4.2, GBP:5.1, EUR:4.4 }, now:start,
+    lastAlertByKey: new Map([['GBP_up',start-1]]) });
+  assert.deepEqual(result.map(a => a.direction), ['down','up']);
+});
+
+test('30 simultaneous requests, public reads and admin calls never bypass a full hour', async t => {
+  const store = await memory(t);
+  let stamp = start, count = 0;
+  const sync = createSyncController({ store, env, now:() => stamp, fetchImpl: async (url, opts) => {
+    count++;
+    assert.equal(url,'https://api.exchangerates.dev/v1/rates/live/USD?decimal_places=12');
+    assert.equal(opts.headers['X-API-Key'],key);
+    assert.equal(opts.redirect,'error');
+    return Response.json(live(stamp));
+  }});
+  await Promise.all(Array.from({length:30}, () => sync.syncNow()));
+  const get = await serve(t,store,sync);
+  assert.equal((await get('/api/admin/fetch',{method:'POST'})).status,401);
+  assert.equal((await get('/api/admin/fetch',post)).status,200);
+  assert.equal((await (await get('/api/admin/fetch',post)).json()).skipped,true);
+  assert.equal((await get('/api/history/XXX')).status,400);
+  assert.equal((await get('/.env')).status,404);
+  assert.equal(await (await get('/ping')).text(), 'OK');
+  for(const path of ['/','/flags/EUR.png','/app.js','/style.css','/icon.webp','/DMSans.ttf'])
+    assert.equal((await get(path,{method:'HEAD'})).status,200);
+  for(const path of ['/api/rates','/api/alerts','/health','/api/history/PLN?base=EUR']) {
+    const res = await get(path);
+    assert.equal(res.status,200);
+    assert.ok(!(await res.text()).includes(key));
+  }
+  stamp += HOUR - 1;
+  await sync.syncNow({force:true});
+  assert.equal(count, 1);
+  stamp++;
+  await sync.syncNow();
+  assert.equal(count, 2);
+  const hourly = await (await get('/api/history/EUR?base=USD&interval=hourly')).json();
+  assert.equal(hourly.interval, 'hourly');
+  assert.equal(hourly.points.length, 2);
+  assert.equal(hourly.points[0].fetchedAt, start);
+  assert.equal(hourly.points[1].mid, 1.25);
+  assert.equal(count, 2);
+  assert.equal((await sync.read()).data.rates.find(r=>r.code==='EUR').change24hPct,null);
+});
+
+test('429 preserves last good snapshot and lock after a restart', async t => {
+  const store=await memory(t);
+  let stamp=start, count=0;
+  const params={store, env, now:()=>stamp, fetchImpl:async()=>++count===1 ? Response.json(live(stamp)) : new Response('',{status:429})};
+  const first=createSyncController(params);
+  await first.syncNow();
+  stamp+=HOUR;
+  await assert.rejects(first.syncNow(), /429/);
+  const later=createSyncController(params);
+  assert.equal((await later.syncNow()).skipped,true);
+  const {data}=await later.read();
+  assert.equal(data.stale,true);
+  assert.equal(data.fetchedAt,start);
+  assert.equal(data.nextFetchAt,stamp+HOUR);
+  assert.equal(count,2);
+});
+
+test('no invented data after failed first attempt, unavailable until next interval', async t => {
+  const store=await memory(t);
+  const sync=createSyncController({store,env,now:()=>start,fetchImpl:async()=>Response.json({})});
+  await assert.rejects(sync.syncNow());
+  const get=await serve(t,store,sync);
+  assert.equal((await get('/api/rates')).status,503);
+  assert.equal((await get('/health')).status,503);
+  assert.equal((await get('/api/admin/fetch',post)).status,503);
+  assert.equal(await store.getSnapshotCount(),0);
+});
+
+test('24h comparison uses the right baseline, filtered alerts and historical cross-rates', async t => {
+  const store=await memory(t);
+  let stamp=start;
+  const sent=[];
+  const sync=createSyncController({store,env,now:()=>stamp,sendPush:async a=>sent.push(a.code)>0,
+    fetchImpl:async()=>Response.json(live(stamp,stamp===start ? 0.8 : 0.9))});
+  await sync.syncNow();
+  stamp+=24*HOUR;
+  await sync.syncNow();
+  assert.deepEqual(sent,['EUR']);
+  const get=await serve(t,store,sync);
+  const read=async p=>(await get(p)).json();
+  assert.equal((await read('/api/rates')).rates.find(r=>r.code==='EUR').change24hPct,-11.11);
+  assert.equal((await read('/api/alerts?codes=EUR&limit=1.5')).alerts[0].direction,'down');
+  assert.equal((await read('/api/alerts?codes=USD')).alerts.length,0);
+  const series=await read('/api/history/EUR?base=USD&days=14');
+  assert.equal(series.points.length,2);
+  assert.equal(series.points[0].mid,1.25);
+  assert.equal((await read('/api/history/PLN?base=USD')).points[0].mid,0.25);
+  assert.equal((await read('/api/history/EUR?base=USD&days=1')).points.length,1);
+});
+
+test('Render refuses transient SQLite database',async()=> {
+  await assert.rejects(createStore({RENDER:'true'}), /DATABASE_URL/);
+});
+
+async function twoWorkers(t, config) {
+  const a=await createStore(config), b=await createStore(config);
+  t.after(async()=>{ await a.close(); await b.close(); });
+  const urls=[];
+  let stamp=start;
+  const params={env, now:()=>stamp, fetchImpl:async url=>{
+    urls.push(url);
+    return Response.json(live(stamp,stamp===start ? 0.8 : 1));
+  }};
+  const one=createSyncController({...params,store:a}), two=createSyncController({...params,store:b});
+  await Promise.all([one.syncNow(),two.syncNow()]);
+  assert.equal(urls.length,1);
+  assert.ok(urls[0].includes('/live/USD'));
+  assert.equal(await b.getSnapshotCount(),1);
+  assert.equal((await b.getHistorySeries('EUR','PLN',14)).length,1);
+  assert.equal((await a.getLatestSnapshot()).rates.EUR,5);
+  assert.deepEqual((await b.getLatestSnapshot()).meta,{delayed:false,dailyDates:{}});
+  stamp+=HOUR;
+  await Promise.all([one.syncNow(),two.syncNow()]);
+  assert.equal(urls.length,2);
+  assert.equal(urls[0],urls[1]);
+  assert.equal((await a.getHistorySeries('EUR','PLN',14)).at(-1).mid,4);
+  assert.equal((await b.getHistorySeries('EUR','PLN',14)).length,1);
+  assert.equal(await b.getSnapshotCount(),2);
+  assert.equal((await a.getHourlySeries('EUR','PLN',stamp)).length, 2);
+}
+
+test('two SQLite connections share the hourly lock, one call stores a full live table', async t => {
+  const dir=await mkdtemp(join(tmpdir(),'ex-test-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await twoWorkers(t, {SQLITE_PATH:join(dir,'test.sqlite')});
+});
+
+if(process.env.TEST_DATABASE_URL) test('PostgreSQL workers share a reservation on an empty test database',async t=>{
+  const config={DATABASE_URL:process.env.TEST_DATABASE_URL};
+  const url = new URL(config.DATABASE_URL);
+  assert.ok(['localhost','127.0.0.1'].includes(url.hostname) && url.pathname === '/exchange_test',
+    'Only localhost/exchange_test is accepted');
+  const db=await createStore(config);
+  assert.equal(await db.getSnapshotCount(),0);
+  await db.close();
+  await twoWorkers(t,config);
+});
+
+test('31 simulated days with cold starts and repeated reads cost exactly 744 upstream calls', async t => {
+  const store=await memory(t);
+  let stamp=start, count=0;
+  const config={store,env,now:()=>stamp,fetchImpl:async()=>{
+    count++;
+    return Response.json(live(stamp));
+  }};
+  for(let n=0;n<31*24;n++){
+    stamp=start+n*HOUR;
+    const sync=createSyncController(config);
+    await sync.syncNow();
+    assert.equal((await sync.read()).status.currencyCount,32);
+    stamp+=HOUR-1;
+    const restart=createSyncController(config);
+    assert.equal((await restart.syncNow()).skipped,true);
+    await Promise.all([restart.read(),restart.read()]);
+  }
+  assert.equal(count,744);
+  assert.equal(await store.getSnapshotCount(),744);
+});
+
+test('24 hourly cycles with missing live quotes, 48 total calls even across restarts',async t=>{
+  const store=await memory(t);
+  let stamp=start, count=0;
+  const config={store,env,now:()=>stamp,fetchImpl:async url=>{
+    count++;
+    if (url.includes('/latest/')) return Response.json(daily(stamp));
+    const fx=live(stamp);
+    delete fx.data.rates.UAH;
+    delete fx.data.rates.ISK;
+    return Response.json(fx);
+  }};
+  for(let n=0;n<24;n++){
+    stamp=start+n*HOUR;
+    const sync=createSyncController(config);
+    await Promise.all([sync.syncNow(),sync.syncNow()]);
+    assert.equal((await sync.read()).status.currencyCount,32);
+    stamp+=HOUR-1;
+    const restart=createSyncController(config);
+    assert.equal((await restart.syncNow()).skipped,true);
+    assert.equal((await restart.read()).data.dailyDates.UAH,new Date(stamp-HOUR+1).toISOString().slice(0,10));
+  }
+  assert.equal(count,48);
+  assert.equal(await store.getSnapshotCount(),24);
 });

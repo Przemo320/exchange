@@ -1,142 +1,95 @@
 import { TRACKED_CURRENCIES } from './currencies.js';
 
-export const PRIMARY_API_URL = 'https://open.er-api.com/v6/latest/PLN';
-export const FRANKFURTER_LATEST_URL = 'https://api.frankfurter.dev/v1/latest?base=PLN';
-export const ATTRIBUTION = {
-  label: 'Rates by ExchangeRate-API',
-  url: 'https://www.exchangerate-api.com',
-};
+export const HOUR = 3_600_000;
+export const provider = 'exchangerates.dev';
 
-/**
- * Converts a `{ base: "PLN", rates: { EUR: 0.237, ... } }` payload
- * (units of foreign currency per 1 PLN) into our app convention:
- * `mid` = PLN per 1 unit of foreign currency (`1 / rate`).
- */
-export function invertRatesToPlnMid(rawRates) {
-  const result = { PLN: 1.0 };
-  if (!rawRates || typeof rawRates !== 'object') return result;
+function positive(n) {
+  return Number.isFinite(n) && n > 0;
+}
+
+function readTable(payload, base, now) {
+  const data = payload?.data;
+  const asOf = Date.parse(data?.as_of);
+  if (payload?.success !== true || data?.base !== base || !data.rates ||
+      typeof data.rates !== 'object' || Array.isArray(data.rates) ||
+      typeof data.as_of !== 'string' || !positive(asOf) || asOf > now + 300_000) {
+    throw new Error('Niepoprawna tabela kursów.');
+  }
+  return { ...data, asOf };
+}
+
+function toPLN(reference, units, code) {
+  if (!positive(units)) throw new Error('Nieprawidłowy kurs ' + code);
+  const mid = Number((reference / units).toPrecision(12));
+  if (!positive(mid)) throw new Error('Błąd przeliczenia ' + code);
+  return mid;
+}
+
+export function parseLive(payload, now) {
+  const data = readTable(payload, 'USD', now);
+  if (!positive(data.rates.PLN) || !['current', 'delayed'].includes(data.freshness)) {
+    throw new Error('Brak prawidłowego kursu PLN lub statusu notowań.');
+  }
+  const rates = {};
   for (const code of TRACKED_CURRENCIES) {
-    if (code === 'PLN') continue;
-    const perPln = Number(rawRates[code]);
-    if (Number.isFinite(perPln) && perPln > 0) {
-      result[code] = Number((1 / perPln).toFixed(8));
-    }
+    // Omitted symbols can have daily coverage. Malformed quotes are errors.
+    if (code !== 'USD' && !Object.hasOwn(data.rates, code)) continue;
+    rates[code] = toPLN(data.rates.PLN, code === 'USD' ? 1 : data.rates[code], code);
   }
-  return result;
+  if (!rates.EUR || !rates.GBP) throw new Error('Brak głównych kursów w tabeli.');
+  return { source: provider, effectiveDate: new Date(data.asOf).toISOString().slice(0, 10),
+    sourceAt: data.asOf, fetchedAt: now, rates,
+    meta: { delayed: data.freshness === 'delayed', dailyDates: {} } };
 }
 
-function isoDateFromUnixOrFallback(unixSeconds, fallbackDateStr) {
-  if (Number.isFinite(unixSeconds) && unixSeconds > 0) {
-    return new Date(unixSeconds * 1000).toISOString().slice(0, 10);
+function dailyDate(day, latest) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !positive(Date.parse(day)) ||
+      new Date(day).toISOString().slice(0, 10) !== day || day > latest) {
+    throw new Error('Niepoprawna data kursu dziennego.');
   }
-  if (typeof fallbackDateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fallbackDateStr)) {
-    return fallbackDateStr;
-  }
-  return new Date().toISOString().slice(0, 10);
+  return day;
 }
 
-/**
- * Fetches latest rates from open.er-api.com (free, no key, covers all 32 currencies),
- * falling back to Frankfurter (ECB data, free, no key) if the primary endpoint fails.
- * Merges with previousRates so no currency disappears on partial fallback responses.
- */
+function supplement(snap, missing, payload, now) {
+  // Obtain the daily pair directly against PLN, without mixing it with a live USD rate.
+  const data = readTable(payload, 'PLN', now);
+  const latest = new Date(data.asOf).toISOString().slice(0, 10);
+  const baseDay = dailyDate(data.fallback_dates?.PLN ?? latest, latest);
+  for (const code of missing) {
+    const day = dailyDate(data.fallback_dates?.[code] ?? latest, latest);
+    snap.rates[code] = toPLN(1, data.rates[code], code);
+    snap.meta.dailyDates[code] = day < baseDay ? day : baseDay;
+  }
+}
+
+// A single hourly reservation covers the live table and at most one daily supplement.
 export async function fetchLatestRates({
-  fetchImpl = fetch,
-  previousRates = null,
-  timeoutMs = 10000,
+  env = process.env, fetchImpl = fetch, now = Date.now, timeoutMs = 15_000,
 } = {}) {
-  // 1) Primary: ExchangeRate-API open endpoint (all 32 currencies, no key).
-  try {
-    const res = await fetchImpl(PRIMARY_API_URL, {
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) throw new Error(`open.er-api.com HTTP ${res.status}`);
-    const data = await res.json();
-    if (data?.result !== 'success' || !data?.rates) {
-      throw new Error('open.er-api.com invalid payload');
+  const key = env.EXCHANGERATES_API_KEY?.trim();
+  if (!key) throw new Error('Ustaw EXCHANGERATES_API_KEY w konfiguracji serwera.');
+  const signal = AbortSignal.timeout(timeoutMs);
+  async function get(path, symbols) {
+    const url = new URL('https://api.exchangerates.dev/v1/rates/' + path);
+    url.searchParams.set('decimal_places', '12');
+    if (symbols) url.searchParams.set('symbols', symbols.join(','));
+    let res;
+    try {
+      res = await fetchImpl(url.toString(), { headers: {
+        Accept: 'application/json', 'X-API-Key': key,
+      }, redirect: 'error', signal });
+    } catch {
+      throw new Error('Brak połączenia z dostawcą kursów.');
     }
-    const rates = invertRatesToPlnMid(data.rates);
-    if (Object.keys(rates).length < 10) {
-      throw new Error('open.er-api.com returned too few currencies');
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error('Dostawca kursów zwrócił HTTP ' + res.status);
     }
-    if (previousRates) {
-      for (const code of TRACKED_CURRENCIES) {
-        if (!rates[code] && previousRates[code] > 0) {
-          rates[code] = previousRates[code];
-        }
-      }
-    }
-    return {
-      source: 'open.er-api.com',
-      effectiveDate: isoDateFromUnixOrFallback(data.time_last_update_unix),
-      rates,
-      fetchedAt: Date.now(),
-    };
-  } catch (primaryErr) {
-    console.warn('Primary API failed, trying Frankfurter fallback:', primaryErr.message);
+    try { return await res.json(); } catch { throw new Error('Błędna odpowiedź JSON dostawcy.'); }
   }
-
-  // 2) Fallback: Frankfurter (free, no key, ECB official rates).
-  const res = await fetchImpl(FRANKFURTER_LATEST_URL, {
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: { Accept: 'application/json' },
-  });
-  if (!res.ok) throw new Error(`frankfurter HTTP ${res.status}`);
-  const data = await res.json();
-  if (!data?.rates) throw new Error('frankfurter invalid payload');
-
-  const rates = invertRatesToPlnMid(data.rates);
-  if (previousRates) {
-    for (const code of TRACKED_CURRENCIES) {
-      if (!rates[code] && previousRates[code] > 0) {
-        rates[code] = previousRates[code];
-      }
-    }
-  }
-  if (Object.keys(rates).length < 10) {
-    throw new Error('frankfurter returned too few currencies');
-  }
-  return {
-    source: 'api.frankfurter.dev',
-    effectiveDate: isoDateFromUnixOrFallback(null, data.date),
-    rates,
-    fetchedAt: Date.now(),
-  };
-}
-
-/**
- * Optional one-time backfill of recent daily snapshots from Frankfurter
- * so charts show up to 14 days immediately after deploying a fresh server.
- */
-export async function fetchFrankfurterBackfill({
-  days = 20,
-  fetchImpl = fetch,
-  timeoutMs = 12000,
-} = {}) {
-  const end = new Date();
-  const start = new Date(end.getTime() - days * 86400000);
-  const startStr = start.toISOString().slice(0, 10);
-  const endStr = end.toISOString().slice(0, 10);
-  const url = `https://api.frankfurter.dev/v1/${startStr}..${endStr}?base=PLN`;
-
-  const res = await fetchImpl(url, {
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: { Accept: 'application/json' },
-  });
-  if (!res.ok) throw new Error(`frankfurter backfill HTTP ${res.status}`);
-  const data = await res.json();
-  const byDate = data?.rates;
-  if (!byDate || typeof byDate !== 'object') return [];
-
-  const dates = Object.keys(byDate).sort();
-  return dates.map((effectiveDate) => {
-    const midRates = invertRatesToPlnMid(byDate[effectiveDate]);
-    return {
-      effectiveDate,
-      fetchedAt: Date.parse(`${effectiveDate}T16:00:00Z`),
-      source: 'api.frankfurter.dev',
-      rates: midRates,
-    };
-  });
+  const snap = parseLive(await get('live/USD'), now());
+  const missing = TRACKED_CURRENCIES.filter(code => !Object.hasOwn(snap.rates, code));
+  if (missing.length) supplement(snap, missing, await get('latest/PLN', missing), now());
+  snap.fetchedAt = now();
+  return snap;
 }

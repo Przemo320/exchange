@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: exchangerates
+    runtime: node
+    region: frankfurt
+    plan: free
+    buildCommand: npm ci --omit=dev --ignore-scripts && npm test
+    startCommand: npm start
+    healthCheckPath: /ping
+    domains:
+      - exchangerates.passionateprogrammers.pl
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: DATABASE_URL
+        sync: false
+      # Bezpłatny klucz z https://exchangerates.dev/free-plan
+      - key: EXCHANGERATES_API_KEY
+        sync: false
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: ALERT_THRESHOLD_PCT
+        value: "1.0"
+      - key: ALERT_COOLDOWN_MS
+        value: "21600000"

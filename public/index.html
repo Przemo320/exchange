@@ -3,90 +3,87 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#121212">
-  <title>Exchange Rates · Serwer kursów</title>
+  <meta name="theme-color" content="#050505">
+  <title>Exchange Rates · Kursy walut</title>
+  <link rel="icon" href="/icon.webp">
+  <link rel="preload" href="/DMSans.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header class="site-header">
-    <nav class="bar">
-      <a class="brand" href="/">
-        <span class="brand-mark" aria-hidden="true">FX</span>
-        Exchange Rates Server
-      </a>
-      <a class="pill current" href="/">Status</a>
-      <a class="pill" href="/api/rates">API Kursy</a>
-      <a class="pill" href="/api/alerts">Alerty</a>
-    </nav>
-  </header>
-
-  <main class="container">
-    <section class="page-head">
-      <div>
-        <div class="eyebrow">passionateprogrammers · API</div>
-        <h1>Kursy walut i alerty</h1>
-        <p class="muted">Serwer pobiera kursy co 1 godzinę z darmowego źródła i wykrywa duże wahania po stronie serwera.</p>
+<header><nav aria-label="Menu">
+  <a class="brand" href="#kursy"><img src="/icon.webp" alt="" width="50" height="50">Exchange Rates</a>
+  <div class="tabs">
+    <a href="#kursy"><i data-icon="chart"></i>Kursy</a>
+    <a href="#alerty"><i data-icon="bell"></i>Alerty</a>
+    <a href="#serwer"><i data-icon="server"></i>Serwer</a>
+  </div>
+  <a href="#serwer" id="status">Łączenie…</a>
+</nav></header>
+<main>
+  <div class="headline row">
+    <div><h1 id="title">Kursy walut</h1><p id="subtitle" class="muted" aria-live="polite">Ładowanie danych z serwera…</p></div>
+    <button id="refresh" title="Odczytaj ponownie dane z serwera" aria-label="Odśwież"><i data-icon="refresh"></i><span>Odśwież</span></button>
+  </div>
+  <div id="warning" role="status" hidden></div>
+  <section id="kursy">
+    <div class="grid">
+      <article id="history">
+        <div class="row">
+          <label class="picker pair"><img id="pairFlag" alt=""><b id="pairText">EUR / PLN</b><i data-icon="arrow"></i>
+            <select id="pair" aria-label="Wybierz walutę na wykresie"></select>
+          </label>
+          <div class="periods" aria-label="Zakres wykresu"><button data-days="0">24 h</button><button data-days="7">7</button><button data-days="14" aria-pressed="true">14</button><button data-days="30">30</button></div>
+        </div>
+        <div class="quote"><strong id="price">—</strong><span id="movement"></span></div>
+        <div class="muted small" id="range">Ostatnie notowania</div>
+        <figure id="plot" aria-label="Historia kursu"><canvas id="chart"></canvas><div id="chartMsg">Pobieranie historii…</div></figure>
+      </article>
+      <article id="converter">
+        <h2><i data-icon="exchange"></i>Przelicznik</h2>
+        <div class="box">
+          <label for="amount">Kwota</label>
+          <div class="row">
+            <input id="amount" inputmode="decimal" maxlength="15" value="100" autocomplete="off">
+            <label class="picker"><img id="fromFlag" alt=""><b id="fromText">EUR</b><i data-icon="arrow"></i>
+              <select id="from" aria-label="Waluta początkowa"></select>
+            </label>
+          </div>
+        </div>
+        <button id="swap" title="Zamień waluty" aria-label="Zamień waluty"><i data-icon="swap"></i></button>
+        <div class="box">
+          <label for="result">Po przeliczeniu</label>
+          <div class="row">
+            <output id="result" for="amount from to">—</output>
+            <label class="picker"><img id="toFlag" alt=""><b id="toText">PLN</b><i data-icon="arrow"></i>
+              <select id="to" aria-label="Waluta docelowa"></select>
+            </label>
+          </div>
+        </div>
+        <p id="ratio" class="small muted">—</p>
+      </article>
+    </div>
+    <article id="table">
+      <div class="row tools">
+        <h2>Notowania <span id="count"></span></h2>
+        <div class="filters">
+          <button id="favorites" aria-pressed="false" aria-label="Pokaż tylko ulubione" title="Tylko ulubione"><i data-icon="star"></i><span>Ulubione</span></button>
+          <label class="field"><i data-icon="search"></i><input id="query" type="search" placeholder="Szukaj waluty" aria-label="Szukaj waluty"></label>
+        </div>
       </div>
-      <div class="status-pill" id="serverStatus">Łączenie…</div>
-    </section>
-
-    <section class="stats-grid" aria-label="Parametry serwera">
-      <article class="card stat">
-        <span class="eyebrow">Źródło</span>
-        <strong id="sourceVal">—</strong>
-      </article>
-      <article class="card stat">
-        <span class="eyebrow">Waluty</span>
-        <strong id="countVal">—</strong>
-      </article>
-      <article class="card stat">
-        <span class="eyebrow">Próg alertu</span>
-        <strong id="thresholdVal">—</strong>
-      </article>
-      <article class="card stat">
-        <span class="eyebrow">Push FCM</span>
-        <strong id="fcmVal">—</strong>
-      </article>
-    </section>
-
-    <section class="layout-grid">
-      <article class="card">
-        <div class="section-head">
-          <h2>Aktualne kursy (baza PLN)</h2>
-          <span class="muted" id="dateVal">—</span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Waluta</th>
-                <th class="num">Kurs (PLN)</th>
-                <th class="num">Zmiana 24h</th>
-              </tr>
-            </thead>
-            <tbody id="ratesBody">
-              <tr><td colspan="3" class="muted">Ładowanie kursów…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </article>
-
-      <article class="card">
-        <div class="section-head">
-          <h2>Ostatnie alerty</h2>
-          <span class="muted" id="nextSyncVal">—</span>
-        </div>
-        <ul class="alerts-list" id="alertsList">
-          <li class="muted">Brak wykrytych dużych wahań.</li>
-        </ul>
-      </article>
-    </section>
-  </main>
-
-  <footer class="site-footer">
-    Exchange Rates Server <span>•</span>
-    <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates by ExchangeRate-API</a>
-  </footer>
-</body>
-</html>
+      <table>
+        <thead><tr><th>Waluta</th><th>Nazwa</th><th>Kurs w PLN</th><th>Zmiana 24 h</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p class="empty" id="empty">Ładowanie…</p>
+    </article>
+  </section>
+  <section id="alerty" hidden>
+    <article><h2><i data-icon="bell"></i>Ostatnie zmiany</h2><p id="threshold" class="muted"></p><ul id="alerts"></ul></article>
+  </section>
+  <section id="serwer" hidden>
+    <article><h2><i data-icon="server"></i>Stan usługi</h2><dl id="details"></dl></article>
+  </section>
+</main>
+<footer><span>© Passionate Programmers</span><span>Kursy orientacyjne · <a id="attribution" rel="noopener noreferrer" target="_blank">Źródło danych</a></span></footer>
+</body></html>

@@ -1,0 +1,28 @@
+name: Exchange Rates – godzinowe sprawdzenie
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    if: vars.FX_SCHEDULER == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Wybudź serwer i sprawdź stan synchronizacji
+        shell: bash
+        run: |
+          set -eu
+          url='https://exchangerates.passionateprogrammers.pl/health'
+          # Tylko własny serwer. Po wybudzeniu sprawdza blokadę w PostgreSQL.
+          for attempt in 1 2 3; do
+            if curl --fail --silent --show-error --max-time 95 "$url" -o health.json &&
+               jq -e '.ok == true and .currencyCount == 32 and .fetchIntervalMs == 3600000' health.json; then
+              jq '{source,effectiveDate,lastFetchedAt,nextFetchAt}' health.json
+              exit 0
+            fi
+            sleep 7
+          done
+          echo 'Sprawdź /health i logi usługi Render.'
+          exit 1

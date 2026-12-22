@@ -1,6 +1,6 @@
 {
   "name": "exchangerates-server",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "description": "Hourly currency rates proxy & alert server for Exchange Rates app",

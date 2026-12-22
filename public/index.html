@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#121212">
   <title>Exchange Rates · Kursy walut</title>
   <link rel="icon" href="/icon.webp">
-  <link rel="stylesheet" href="/style.css?v=2.1">
-  <script src="/app.js?v=2.1" defer></script>
+  <link rel="stylesheet" href="/style.css?v=2.2">
+  <script src="/app.js?v=2.2" defer></script>
 </head>
 <body>
 <header><nav aria-label="Menu">
@@ -22,17 +22,22 @@
 <main>
   <div class="headline row">
     <div><h1 id="title">Kursy walut</h1><p id="subtitle" class="muted" aria-live="polite">Ładowanie danych z serwera…</p></div>
-    <button id="refresh" title="Odczytaj ponownie dane z serwera" aria-label="Odśwież"><i data-icon="refresh"></i><span>Odśwież</span></button>
+    <div class="head-actions">
+      <label class="picker base-picker" id="basePicker" title="Waluta bazowa"><img id="baseFlag" alt=""><b id="baseText">PLN</b><i data-icon="arrow"></i>
+        <select id="base" aria-label="Waluta bazowa"></select>
+      </label>
+      <button id="refresh" title="Odczytaj ponownie dane z serwera" aria-label="Odśwież"><i data-icon="refresh"></i><span>Odśwież</span></button>
+    </div>
   </div>
   <div id="warning" role="status" hidden></div>
   <section id="kursy">
     <div class="grid">
       <article id="history">
-        <div class="row">
+        <div class="row chart-head">
           <label class="picker pair"><img id="pairFlag" alt=""><b id="pairText">EUR / PLN</b><i data-icon="arrow"></i>
             <select id="pair" aria-label="Wybierz walutę na wykresie"></select>
           </label>
-          <div class="periods" aria-label="Zakres wykresu"><button data-days="0">24 h</button><button data-days="7">7</button><button data-days="14" aria-pressed="true">14</button><button data-days="30">30</button></div>
+          <div class="periods" aria-label="Zakres wykresu"><button data-days="0">24 h</button><button data-days="7">7 d</button><button data-days="14" aria-pressed="true">14 d</button><button data-days="30">1 M</button><button data-days="90">3 M</button><button data-days="365">1 R</button></div>
         </div>
         <div class="quote"><strong id="price">—</strong><span id="movement"></span></div>
         <div class="muted small" id="range">Ostatnie notowania</div>
@@ -71,7 +76,7 @@
         </div>
       </div>
       <table>
-        <thead><tr><th>Waluta</th><th>Nazwa</th><th>Kurs w PLN</th><th>Zmiana 24 h</th></tr></thead>
+        <thead><tr><th>Waluta</th><th>Nazwa</th><th id="rateCol">Kurs w PLN</th><th>Zmiana 24 h</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
       <p class="empty" id="empty">Ładowanie…</p>

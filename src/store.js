@@ -53,7 +53,7 @@ function buildDailySeries(snapshots, code, base, days) {
       });
     }
   }
-  return points.slice(-Math.max(1, Math.min(45, days)));
+  return points.slice(-Math.max(1, Math.min(366, days)));
 }
 
 export async function createStore(env = process.env) {
@@ -134,6 +134,10 @@ export async function createStore(env = process.env) {
           await conn.query(
             'INSERT INTO currency_snapshots (fetched_at, effective_date, source, source_at, rates, quote_meta) VALUES ($1,$2,$3,$4,$5,$6)',
             [snap.fetchedAt, snap.effectiveDate, snap.source, snap.sourceAt ?? null, snap.rates, snap.meta ?? {}]);
+          await conn.query(
+            `INSERT INTO currency_archive(effective_date, rates) VALUES ($1, $2)
+             ON CONFLICT(effective_date) DO UPDATE SET rates = EXCLUDED.rates`,
+            [snap.effectiveDate, snap.rates]);
           if (snap.history?.length) {
             await conn.query(`INSERT INTO currency_archive(effective_date,rates)
               SELECT entry->>'effectiveDate', entry->'rates' FROM jsonb_array_elements($1::jsonb) entry
@@ -202,9 +206,9 @@ export async function createStore(env = process.env) {
         const { rows } = await pool.query(sql, params);
         return rows.map(rowToAlert);
       },
-      async prune(snapshotsBeforeMs, alertsBeforeMs) {
+      async prune(snapshotsBeforeMs, alertsBeforeMs, archiveBeforeMs = snapshotsBeforeMs) {
         await pool.query('DELETE FROM currency_snapshots WHERE fetched_at < $1', [snapshotsBeforeMs]);
-        await pool.query('DELETE FROM currency_archive WHERE effective_date < $1', [new Date(snapshotsBeforeMs).toISOString().slice(0,10)]);
+        await pool.query('DELETE FROM currency_archive WHERE effective_date < $1', [new Date(archiveBeforeMs).toISOString().slice(0,10)]);
         await pool.query('DELETE FROM currency_alerts WHERE detected_at < $1', [alertsBeforeMs]);
       },
       close: () => pool.end(),
@@ -256,6 +260,7 @@ export async function createStore(env = process.env) {
     ON CONFLICT(singleton) DO UPDATE SET attempted_at=excluded.attempted_at WHERE attempted_at <= ?`);
   const insSnap = db.prepare('INSERT INTO currency_snapshots (fetched_at, effective_date, source, source_at, rates, quote_meta) VALUES (?, ?, ?, ?, ?, ?)');
   const insDay = db.prepare('INSERT OR IGNORE INTO currency_archive(effective_date,rates) VALUES (?,?)');
+  const upsertDay = db.prepare('INSERT INTO currency_archive(effective_date,rates) VALUES (?,?) ON CONFLICT(effective_date) DO UPDATE SET rates=excluded.rates');
   const selLatest = db.prepare('SELECT * FROM currency_snapshots ORDER BY fetched_at DESC LIMIT 1');
   const selCount = db.prepare('SELECT COUNT(*) AS cnt FROM currency_snapshots');
   const selBase = db.prepare('SELECT * FROM currency_snapshots WHERE fetched_at BETWEEN ? AND ? AND source=? ORDER BY ABS(fetched_at - ?) LIMIT 1');
@@ -299,6 +304,7 @@ export async function createStore(env = process.env) {
       db.exec('BEGIN IMMEDIATE');
       try {
         insSnap.run(snap.fetchedAt, snap.effectiveDate, snap.source, snap.sourceAt ?? null, JSON.stringify(snap.rates), JSON.stringify(snap.meta ?? {}));
+        upsertDay.run(snap.effectiveDate, JSON.stringify(snap.rates));
         for (const day of snap.history || []) insDay.run(day.effectiveDate, JSON.stringify(day.rates));
         db.exec('COMMIT');
       } catch (err) {
@@ -348,9 +354,9 @@ export async function createStore(env = process.env) {
       );
       return stmt.all(safeSince, safeLimit).map(rowToAlert);
     },
-    prune(snapshotsBeforeMs, alertsBeforeMs) {
+    prune(snapshotsBeforeMs, alertsBeforeMs, archiveBeforeMs = snapshotsBeforeMs) {
       delSnaps.run(snapshotsBeforeMs);
-      db.prepare('DELETE FROM currency_archive WHERE effective_date < ?').run(new Date(snapshotsBeforeMs).toISOString().slice(0,10));
+      db.prepare('DELETE FROM currency_archive WHERE effective_date < ?').run(new Date(archiveBeforeMs).toISOString().slice(0,10));
       delAlerts.run(alertsBeforeMs);
     },
     close() {

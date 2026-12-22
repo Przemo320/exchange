@@ -233,6 +233,22 @@ test('24h comparison uses the right baseline, filtered alerts and historical cro
   assert.equal((await read('/api/history/EUR?base=USD&days=1')).points.length,1);
 });
 
+test('daily archive keeps history up to 365 days after hourly snapshots are pruned', async t => {
+  const store = await memory(t);
+  let stamp = start;
+  const sync = createSyncController({ store, env, now: () => stamp, fetchImpl: async () => Response.json(live(stamp, stamp === start ? 0.8 : 1)) });
+  await sync.syncNow();
+  // Advance 60 days so day-1 snapshot is pruned from hourly snapshots (45d) but kept in currency_archive (400d).
+  stamp += 60 * 24 * HOUR;
+  await sync.syncNow();
+  assert.equal(await store.getSnapshotCount(), 1);
+  const get = await serve(t, store, sync);
+  const series = await (await get('/api/history/EUR?base=PLN&days=365')).json();
+  assert.equal(series.points.length, 2);
+  assert.equal(series.points[0].mid, 5);
+  assert.equal(series.points[1].mid, 4);
+});
+
 test('Render refuses transient SQLite database',async()=> {
   await assert.rejects(createStore({RENDER:'true'}), /DATABASE_URL/);
 });

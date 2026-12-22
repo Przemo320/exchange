@@ -34,7 +34,11 @@ nav{padding:16px 0;gap:30px}
 #warning{margin-bottom:20px;padding:14px 18px;background:var(--soft);border-radius:14px}
 main{padding:42px 0;flex:1}
 .row,footer{justify-content:space-between;gap:12px}
-.headline{margin-bottom:26px}
+.headline{margin-bottom:26px;flex-wrap:wrap}
+.head-actions{display:flex;align-items:center;gap:10px}
+.base-picker{background:var(--panel);border:1px solid #5c4e12;color:var(--gold);padding:8px 12px;border-radius:22px;font-size:14px}
+.base-picker i{color:var(--gold)}
+.chart-head{flex-wrap:wrap;gap:10px}
 .muted,#range,th,dt{color:var(--muted)}
 #subtitle,.small{font-size:14px}
 #refresh,#favorites,.field{border:1px solid var(--line)}
@@ -47,8 +51,8 @@ article{min-width:0;border:1px solid var(--line);border-radius:23px;padding:26px
 .picker i{color:var(--muted)}
 .pair{margin-left:-5px;font-size:19px}
 .pair img{width:34px;height:24px}
-.periods{gap:3px}
-.periods button{justify-content:center;font-size:13px;min-width:38px;padding:7px 10px;border-radius:11px}
+.periods{gap:3px;flex-wrap:wrap}
+.periods button{justify-content:center;font-size:12.5px;min-width:38px;padding:7px 9px;border-radius:11px;white-space:nowrap}
 .quote{gap:14px;flex-wrap:wrap;margin:15px 0 1px}
 #price{font-size:clamp(29px,3vw,39px);letter-spacing:-.045em;font-weight:700;line-height:1.2}
 #movement{font-weight:700;letter-spacing:-.02em}

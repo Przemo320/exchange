@@ -124,7 +124,7 @@ export function createServer({
       if (req.method === 'GET' && historyMatch) {
         const code = historyMatch[1].toUpperCase();
         const base = (url.searchParams.get('base') || 'PLN').toUpperCase();
-        const days = Math.max(1, Math.min(45, Math.trunc(Number(url.searchParams.get('days'))) || 14));
+        const days = Math.max(1, Math.min(365, Math.trunc(Number(url.searchParams.get('days'))) || 14));
         if (!TRACKED_SET.has(code) || !TRACKED_SET.has(base)) {
           return sendJson(res, 400, { error: 'Unsupported currency code.' });
         }
@@ -142,7 +142,7 @@ export function createServer({
           if (histories.size >= 128) histories.delete(histories.keys().next().value);
           histories.set(key, hourly
             ? store.getHourlySeries(code, base, status.lastFetchedAt ?? 0)
-            : store.getHistorySeries(code, base, 45));
+            : store.getHistorySeries(code, base, 365));
         }
         let points;
         try { points = (await histories.get(key)).slice(hourly ? -25 : -days); }

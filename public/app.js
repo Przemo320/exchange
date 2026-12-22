@@ -45,9 +45,14 @@ const flag = code => {
   img.src = '/flags/'+code+'.png';
   return img;
 };
-let data, rows = [], values = {}, points = [], historyId = 0, timer;
-let favs = new Set(), onlyFavs = false, period = 14;
+const HOUR_MS = 3600000;
+const DAY_MS = 86400000;
+const periodLabels = { 0:'24 h', 7:'7 dni', 14:'14 dni', 30:'1 miesiąc', 90:'3 miesiące', 365:'1 rok' };
+let data, rows = [], values = {}, changesMap = {}, points = [], historyId = 0, timer;
+let windowStart = 0, windowEnd = 0;
+let favs = new Set(), onlyFavs = false, period = 14, base = 'PLN';
 try { favs = new Set(JSON.parse(localStorage.getItem('fx-stars') || '[]')); } catch {}
+try { const savedBase = localStorage.getItem('fx-base'); if (savedBase) base = savedBase; } catch {}
 const routes = { kursy:'Kursy walut', alerty:'Alerty walutowe', serwer:'Status serwera' };
 
 function route() {
@@ -81,7 +86,15 @@ async function get(path) {
 function setPicker(id,code) {
   $(id).value = code;
   $(id+'Flag').src = '/flags/'+code+'.png';
-  $(id+'Text').textContent = code+(id==='pair'?' / PLN':'');
+  $(id+'Text').textContent = code+(id==='pair'?' / '+base:'');
+}
+function crossChange(code) {
+  if (code === base) return 0;
+  const c = changesMap[code];
+  if (base === 'PLN') return Number.isFinite(c) ? c : null;
+  const b = changesMap[base];
+  if (!Number.isFinite(c) || !Number.isFinite(b) || 1 + b/100 <= 0) return null;
+  return Number((((1 + c/100) / (1 + b/100) - 1) * 100).toFixed(2));
 }
 
 function convert() {
@@ -102,9 +115,21 @@ $('swap').onclick = () => {
   setPicker('to',src);
   convert();
 };
-for (const id of ['from','to','pair']) {
+for (const id of ['base','from','to','pair']) {
   $(id).onchange = () => {
-    setPicker(id,$(id).value);
+    const picked = $(id).value;
+    if (id === 'base') {
+      base = picked;
+      try { localStorage.setItem('fx-base', base); } catch {}
+      setPicker('base', base);
+      $('rateCol').textContent = 'Kurs w ' + base;
+      if ($('pair').value === base) setPicker('pair', base === 'EUR' ? 'USD' : 'EUR');
+      configurePairOptions();
+      renderTable();
+      if (data) loadChart();
+      return;
+    }
+    setPicker(id, picked);
     if(id==='pair') loadChart();
     else convert();
   };
@@ -112,13 +137,15 @@ for (const id of ['from','to','pair']) {
 
 function renderTable() {
   const q = $('query').value.toLocaleLowerCase('pl').trim();
-  const matches = rows.filter(r=>r.code!=='PLN' && (!onlyFavs||favs.has(r.code)) &&
+  const baseMid = values[base] || 1;
+  $('rateCol').textContent = 'Kurs w ' + base;
+  const matches = rows.filter(r=>r.code!==base && (!onlyFavs||favs.has(r.code)) &&
     (r.name+' '+r.code).toLocaleLowerCase('pl').includes(q));
   $('count').textContent=matches.length;
   $('rows').replaceChildren();
   $('empty').hidden=matches.length>0;
   $('empty').textContent = onlyFavs && !favs.size ? 'Zaznacz gwiazdkę obok waluty, aby dodać ją do ulubionych.' : 'Nie znaleziono walut.';
-  for (const {code,name,mid,dailyDate,change24hPct:change} of matches) {
+  for (const {code,name,mid,dailyDate} of matches) {
     const tr=node('tr'), cell=node('td'), line=node('div',undefined,'currency');
     const toggle=node('button'), select=node('button');
     toggle.setAttribute('aria-label','Ulubione · '+code);
@@ -133,20 +160,21 @@ function renderTable() {
       renderTable();
     };
     select.append(flag(code), code);
-    select.title='Wykres '+code+' / PLN';
+    select.title='Wykres '+code+' / '+base;
     select.onclick=()=>{
       setPicker('pair',code);
       setPicker('from',code);
-      setPicker('to','PLN');
+      setPicker('to',base);
       convert();
       loadChart();
       $('history').scrollIntoView({block:'center'});
     };
     line.append(toggle,select);
     cell.append(line);
+    const change = crossChange(code);
     const delta=node('td');
     delta.append(node('span',pct(change),tone(change)));
-    const price=node('td',quote(mid));
+    const price=node('td',quote(mid / baseMid));
     if (dailyDate) price.append(node('small','Dzienny · '+dailyDate.split('-').reverse().join('.'),'daily'));
     tr.append(cell,node('td',name),price,delta);
     $('rows').append(tr);
@@ -159,19 +187,29 @@ $('favorites').onclick=()=>{
   renderTable();
 };
 document.querySelectorAll('[data-days]').forEach(button=>{
-  button.title=button.dataset.days==='0' ? 'Ostatnie 24 godziny' : 'Ostatnie '+button.dataset.days+' notowań';
+  const days = Number(button.dataset.days);
+  button.title='Zakres: '+(periodLabels[days] || (days+' dni'));
   button.setAttribute('aria-label',button.title);
   button.onclick=()=>{
-    period=Number(button.dataset.days);
+    period=days;
     document.querySelectorAll('[data-days]').forEach(el=>el.setAttribute('aria-pressed',String(el===button)));
     if(data)loadChart();
   };
 });
 
+function formatTick(ms, hourly, longDate) {
+  if (hourly) return dateTime(ms).slice(-5);
+  const iso = new Date(ms).toISOString().slice(0,10);
+  const [y,m,d] = iso.split('-');
+  return longDate ? d+'.'+m+'.'+y.slice(2) : d+'.'+m;
+}
+
 async function loadChart() {
   const code=$('pair').value;
+  if (!code || code === base) return;
   const requestId=++historyId;
-  $('price').textContent=quote(values[code])+' PLN';
+  const cross = values[code] / (values[base] || 1);
+  $('price').textContent=quote(cross)+' '+base;
   $('movement').textContent='';
   $('range').textContent=names.of(code);
   points=[];
@@ -179,18 +217,40 @@ async function loadChart() {
   $('chartMsg').hidden=false;
   $('chartMsg').textContent='Pobieranie historii…';
   try {
-    const res=await get('/api/history/'+code+'?base=PLN&'+(period?'days='+period:'interval=hourly'));
+    const res=await get('/api/history/'+code+'?base='+base+'&'+(period?'days='+period:'interval=hourly'));
     if(requestId!==historyId)return;
-    points=res.points.map(p=>({...p, stamp:p.fetchedAt ? dateTime(p.fetchedAt).slice(-5) : p.effectiveDate.slice(5).split('-').reverse().join('.')}));
-    if(points.length<2){
-      $('chartMsg').textContent=period?'Wykres dzienny wymaga dwóch dni danych. Wybierz 24 h, aby sprawdzić notowania godzinowe.':'Wykres będzie dostępny po drugim pobraniu kursów.';
+    const hourly = period === 0;
+    const parsed = (res.points || []).map(p => ({
+      ...p,
+      tMs: hourly ? p.fetchedAt : Date.parse(p.effectiveDate + 'T00:00:00Z'),
+      stamp: hourly ? dateTime(p.fetchedAt).slice(-5) : formatTick(Date.parse(p.effectiveDate + 'T00:00:00Z'), false, period >= 365),
+    })).filter(p => Number.isFinite(p.tMs) && Number.isFinite(p.mid) && p.mid > 0);
+    points = parsed;
+    if(!points.length){
+      $('chartMsg').textContent='Brak danych do wykresu.';
       return;
     }
-    const change=100*(points.at(-1).mid/points[0].mid-1);
-    $('movement').className=tone(change);
-    $('movement').textContent=pct(change);
-    $('range').textContent='Zmiana w okresie '+points[0].stamp+
-      ' – '+points.at(-1).stamp+' · '+points.length+' notowań';
+    if (hourly) {
+      windowEnd = points.at(-1).tMs;
+      windowStart = windowEnd - 24 * HOUR_MS;
+    } else {
+      const refDay = data?.effectiveDate || points.at(-1).effectiveDate;
+      windowEnd = Math.max(points.at(-1).tMs, Date.parse(refDay + 'T00:00:00Z'));
+      windowStart = windowEnd - Math.max(1, period - 1) * DAY_MS;
+    }
+    const expected = hourly ? 24 : period;
+    const countLabel = points.length < expected
+      ? ' · dostępne '+points.length+' z '+expected+(hourly?' h':' dni')
+      : ' · '+points.length+(hourly?' notowań':' dni');
+    if (points.length >= 2) {
+      const change=100*(points.at(-1).mid/points[0].mid-1);
+      $('movement').className=tone(change);
+      $('movement').textContent=pct(change);
+      $('range').textContent='Zmiana '+points[0].stamp+' – '+points.at(-1).stamp+countLabel;
+    } else {
+      $('movement').textContent='';
+      $('range').textContent=(periodLabels[period] || '')+countLabel+' (historia uzupełnia się automatycznie)';
+    }
     $('chartMsg').hidden=true;
     draw();
   } catch {
@@ -203,16 +263,18 @@ function draw(hoverX) {
   if(!w||!h)return;
   const dpr=window.devicePixelRatio || 1;
   canvas.width=w*dpr; canvas.height=h*dpr;
-  if(points.length<2)return;
+  if(!points.length)return;
   const ctx=canvas.getContext('2d');
   ctx.scale(dpr,dpr);
   ctx.font='12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
   const mids=points.map(p=>p.mid);
-  const min=Math.min(...mids), max=Math.max(...mids), pad=(max-min)*.12||min*.001;
+  const min=Math.min(...mids), max=Math.max(...mids), pad=(max-min)*.14||min*.002;
   const lo=min-pad, hi=max+pad, top=10, bottom=h-29;
   const end=w-ctx.measureText(quote(hi)).width-18;
-  const x=i=>5+(end-5)*i/(points.length-1);
+  const span=Math.max(1, windowEnd - windowStart);
+  const xForMs=ms=>5+(end-5)*Math.max(0, Math.min(1, (ms - windowStart)/span));
   const y=value=>bottom-(value-lo)/(hi-lo)*(bottom-top);
+  const coords=points.map(p=>({x:xForMs(p.tMs), y:y(p.mid), p}));
   ctx.strokeStyle='#333333'; ctx.fillStyle='#a6a6a6'; ctx.textAlign='right';
   ctx.setLineDash([3,5]);
   for(let i=0;i<4;i++){
@@ -221,28 +283,40 @@ function draw(hoverX) {
     ctx.fillText(quote(v),w-1,y(v)+4);
   }
   ctx.setLineDash([]);
-  const ticks=Math.min(w<390?4:6,points.length);
+  const hourly = period === 0;
+  const longDate = period >= 365;
+  const ticks = w < 390 ? 4 : 5;
   for(let i=0;i<ticks;i++){
-    const idx=Math.round(i*(points.length-1)/(ticks-1));
-    ctx.textAlign=i===0?'left':'center';
-    ctx.fillText(points[idx].stamp,x(idx),h-4);
+    const frac = i / (ticks - 1);
+    const tx = 5 + (end - 5) * frac;
+    const ms = windowStart + span * frac;
+    ctx.textAlign = i === 0 ? 'left' : i === ticks - 1 ? 'right' : 'center';
+    ctx.fillText(formatTick(ms, hourly, longDate), tx, h - 4);
   }
-  const line=new Path2D();
-  mids.forEach((value,i)=>line.lineTo(x(i),y(value)));
-  const fill=new Path2D(line);
-  fill.lineTo(end,bottom);fill.lineTo(5,bottom);fill.closePath();
-  const gradient=ctx.createLinearGradient(0,top,0,bottom);
-  gradient.addColorStop(0,'rgba(254,215,0,.27)');
-  gradient.addColorStop(1,'rgba(254,215,0,.01)');
-  ctx.fillStyle=gradient;ctx.fill(fill);
-  ctx.strokeStyle='#fed700';ctx.lineWidth=2.6;ctx.lineJoin='round';ctx.stroke(line);
-  const last=points.length-1;
-  const idx=hoverX==null ? last : Math.max(0, Math.min(last, Math.round((hoverX-5)*last/(end-5))));
-  const cx=x(idx),cy=y(mids[idx]);
+  if (coords.length >= 2) {
+    const line=new Path2D();
+    coords.forEach((c,i)=> i===0 ? line.moveTo(c.x,c.y) : line.lineTo(c.x,c.y));
+    const fill=new Path2D(line);
+    fill.lineTo(coords.at(-1).x,bottom);fill.lineTo(coords[0].x,bottom);fill.closePath();
+    const gradient=ctx.createLinearGradient(0,top,0,bottom);
+    gradient.addColorStop(0,'rgba(254,215,0,.27)');
+    gradient.addColorStop(1,'rgba(254,215,0,.01)');
+    ctx.fillStyle=gradient;ctx.fill(fill);
+    ctx.strokeStyle='#fed700';ctx.lineWidth=2.6;ctx.lineJoin='round';ctx.stroke(line);
+  }
+  let idx = coords.length - 1;
+  if (hoverX != null) {
+    let best = Infinity;
+    for (let i = 0; i < coords.length; i++) {
+      const dist = Math.abs(coords[i].x - hoverX);
+      if (dist < best) { best = dist; idx = i; }
+    }
+  }
+  const {x:cx, y:cy, p:pt} = coords[idx];
   ctx.fillStyle='#fed70035';ctx.beginPath();ctx.arc(cx,cy,9,0,Math.PI*2);ctx.fill();
   ctx.fillStyle='#fed700';ctx.beginPath();ctx.arc(cx,cy,4,0,Math.PI*2);ctx.fill();
   if(hoverX!=null){
-    const label=(period?points[idx].effectiveDate:dateTime(points[idx].fetchedAt))+'   '+quote(mids[idx])+' PLN';
+    const label=(hourly?dateTime(pt.fetchedAt):pt.effectiveDate)+'   '+quote(pt.mid)+' '+base;
     const width=ctx.measureText(label).width+18, left=Math.max(0,Math.min(w-width,cx-width/2));
     const t=cy<48 ? cy+12 : cy-40;
     ctx.fillStyle='#2a2a2a';ctx.beginPath();ctx.roundRect(left,t,width,28,7);ctx.fill();
@@ -291,16 +365,26 @@ async function loadStatus(){
   } catch {dl.append(node('dt','Brak danych o stanie serwera.'));}
 }
 
+function configurePairOptions() {
+  const selected = $('pair').value && $('pair').value !== base ? $('pair').value : (base === 'EUR' ? 'USD' : 'EUR');
+  $('pair').replaceChildren();
+  for(const r of rows){
+    if(r.code===base) continue;
+    $('pair').add(new Option(r.code+' · '+r.name,r.code));
+  }
+  setPicker('pair', selected);
+}
 function configureSelectors(){
-  for(const id of ['pair','from','to']){
-    const selected=$(id).value || (id==='to'?'PLN':'EUR');
+  if (!Object.hasOwn(values, base)) base = 'PLN';
+  for(const id of ['base','from','to']){
+    const selected=$(id).value || (id==='base' ? base : id==='to' ? base : (base==='EUR'?'USD':'EUR'));
     $(id).replaceChildren();
     for(const r of rows){
-      if(id==='pair' && r.code==='PLN') continue;
       $(id).add(new Option(r.code+' · '+r.name,r.code));
     }
-    setPicker(id,selected);
+    setPicker(id, id==='base' ? base : selected);
   }
+  configurePairOptions();
 }
 async function refresh(){
   if($('refresh').disabled)return;
@@ -315,6 +399,7 @@ async function refresh(){
     rows=res.rates.map(r=>({...r,name:names.of(r.code)}))
       .sort((a,b)=>rank(a.code)-rank(b.code) || a.code.localeCompare(b.code));
     values=Object.fromEntries(rows.map(r=>[r.code,r.mid]));
+    changesMap=Object.fromEntries(rows.map(r=>[r.code,r.change24hPct]));
     $('status').textContent=res.stale?'Archiwum':'Online';
     $('status').className=res.stale?'stale':'ok';
     const quoted = res.sourceAt ? dateTime(res.sourceAt) : res.effectiveDate.split('-').reverse().join('.');

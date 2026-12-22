@@ -81,7 +81,11 @@ export function createSyncController({
           alerts.push({ ...alert, pushed });
         }
       }
-      await store.prune(fresh.fetchedAt - 45 * 24 * HOUR, fresh.fetchedAt - 30 * 24 * HOUR);
+      await store.prune(
+        fresh.fetchedAt - 45 * 24 * HOUR,
+        fresh.fetchedAt - 30 * 24 * HOUR,
+        fresh.fetchedAt - 400 * 24 * HOUR,
+      );
     } catch (e) { console.error('Błąd obsługi alertów lub retencji', e.code || e.name); }
     return { skipped: false, snapshot, alerts };
   }

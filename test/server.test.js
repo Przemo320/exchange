@@ -161,7 +161,7 @@ test('30 simultaneous requests, public reads and admin calls never bypass a full
   assert.equal((await get('/api/history/XXX')).status,400);
   assert.equal((await get('/.env')).status,404);
   assert.equal(await (await get('/ping')).text(), 'OK');
-  for(const path of ['/','/flags/EUR.png','/app.js','/style.css','/icon.webp','/DMSans.ttf'])
+  for(const path of ['/','/flags/EUR.png','/app.js','/style.css','/icon.webp'])
     assert.equal((await get(path,{method:'HEAD'})).status,200);
   for(const path of ['/api/rates','/api/alerts','/health','/api/history/PLN?base=EUR']) {
     const res = await get(path);
@@ -266,8 +266,11 @@ async function twoWorkers(t, config) {
 
 test('two SQLite connections share the hourly lock, one call stores a full live table', async t => {
   const dir=await mkdtemp(join(tmpdir(),'ex-test-'));
-  t.after(()=>rm(dir,{recursive:true,force:true}));
-  await twoWorkers(t, {SQLITE_PATH:join(dir,'test.sqlite')});
+  try {
+    await twoWorkers(t, {SQLITE_PATH:join(dir,'test.sqlite')});
+  } finally {
+    t.after(()=>rm(dir,{recursive:true,force:true}));
+  }
 });
 
 if(process.env.TEST_DATABASE_URL) test('PostgreSQL workers share a reservation on an empty test database',async t=>{

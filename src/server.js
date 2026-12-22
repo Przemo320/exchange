@@ -11,8 +11,6 @@ import { initFcm, isFcmConfigured } from './fcm.js';
 import { createStore } from './store.js';
 
 const STATIC_FILES = new Map([
-  ['/OFL-DMSans.txt', 'text/plain; charset=utf-8'],
-  ['/DMSans.ttf', 'font/ttf'],
   ['/icon.webp', 'image/webp'],
   ...TRACKED_CURRENCIES.map(code => [`/flags/${code}.png`, 'image/png']),
   ['/', 'text/html; charset=utf-8'],
@@ -40,7 +38,7 @@ async function serveStatic(req, res, pathname) {
     res.writeHead(200, {
       'Content-Type': contentType,
       'Content-Length': size,
-      'Cache-Control': rel.startsWith('/flags/') || rel.endsWith('.ttf') || rel.endsWith('.webp')
+      'Cache-Control': rel.startsWith('/flags/') || rel.endsWith('.webp')
         ? 'public, max-age=86400' : 'no-cache',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',

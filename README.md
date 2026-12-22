@@ -98,4 +98,4 @@ Otwórz [localhost](http://localhost:3000). Testy używają odpowiedzi testowych
 
 [Neon Free](https://neon.com/docs/introduction/plans) · [Render Blueprint](https://render.com/docs/blueprint-spec) · [DNS w Render](https://render.com/docs/configure-other-dns) · [Notowania Live](https://exchangerates.dev/docs/currency/live/) · [Kursy dzienne](https://exchangerates.dev/docs/currency/latest/) · [Warunki użytkowania](https://lavrox.com/legal/acceptable-use)
 
-Strona korzysta z ikon i flag aplikacji oraz czcionki DM Sans z projektu River Poker. Licencję czcionki zawiera `public/OFL-DMSans.txt`.
+Strona korzysta z ikon i flag aplikacji oraz ujednoliconego ciemnego stylu (`#121212` / `#1e1e1e` / `#333333` / `#fed700`) z czcionką systemową (`system-ui`), spójnego z aplikacją Flutter oraz stronami River Poker i Casino.

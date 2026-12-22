@@ -206,14 +206,14 @@ function draw(hoverX) {
   if(points.length<2)return;
   const ctx=canvas.getContext('2d');
   ctx.scale(dpr,dpr);
-  ctx.font='12px DM, sans-serif';
+  ctx.font='12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
   const mids=points.map(p=>p.mid);
   const min=Math.min(...mids), max=Math.max(...mids), pad=(max-min)*.12||min*.001;
   const lo=min-pad, hi=max+pad, top=10, bottom=h-29;
   const end=w-ctx.measureText(quote(hi)).width-18;
   const x=i=>5+(end-5)*i/(points.length-1);
   const y=value=>bottom-(value-lo)/(hi-lo)*(bottom-top);
-  ctx.strokeStyle='#303030'; ctx.fillStyle='#a5a5a9'; ctx.textAlign='right';
+  ctx.strokeStyle='#333333'; ctx.fillStyle='#a6a6a6'; ctx.textAlign='right';
   ctx.setLineDash([3,5]);
   for(let i=0;i<4;i++){
     const v=lo+i*(hi-lo)/3;
@@ -232,20 +232,20 @@ function draw(hoverX) {
   const fill=new Path2D(line);
   fill.lineTo(end,bottom);fill.lineTo(5,bottom);fill.closePath();
   const gradient=ctx.createLinearGradient(0,top,0,bottom);
-  gradient.addColorStop(0,'rgba(255,199,26,.27)');
-  gradient.addColorStop(1,'rgba(255,199,26,.01)');
+  gradient.addColorStop(0,'rgba(254,215,0,.27)');
+  gradient.addColorStop(1,'rgba(254,215,0,.01)');
   ctx.fillStyle=gradient;ctx.fill(fill);
-  ctx.strokeStyle='#ffcf39';ctx.lineWidth=2.6;ctx.lineJoin='round';ctx.stroke(line);
+  ctx.strokeStyle='#fed700';ctx.lineWidth=2.6;ctx.lineJoin='round';ctx.stroke(line);
   const last=points.length-1;
   const idx=hoverX==null ? last : Math.max(0, Math.min(last, Math.round((hoverX-5)*last/(end-5))));
   const cx=x(idx),cy=y(mids[idx]);
-  ctx.fillStyle='#ffcf3935';ctx.beginPath();ctx.arc(cx,cy,9,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#ffcf39';ctx.beginPath();ctx.arc(cx,cy,4,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#fed70035';ctx.beginPath();ctx.arc(cx,cy,9,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#fed700';ctx.beginPath();ctx.arc(cx,cy,4,0,Math.PI*2);ctx.fill();
   if(hoverX!=null){
     const label=(period?points[idx].effectiveDate:dateTime(points[idx].fetchedAt))+'   '+quote(mids[idx])+' PLN';
     const width=ctx.measureText(label).width+18, left=Math.max(0,Math.min(w-width,cx-width/2));
     const t=cy<48 ? cy+12 : cy-40;
-    ctx.fillStyle='#353535';ctx.beginPath();ctx.roundRect(left,t,width,28,7);ctx.fill();
+    ctx.fillStyle='#2a2a2a';ctx.beginPath();ctx.roundRect(left,t,width,28,7);ctx.fill();
     ctx.fillStyle='#fff';ctx.textAlign='left';ctx.fillText(label,left+9,t+18);
   }
 }

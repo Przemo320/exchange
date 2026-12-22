@@ -1,13 +1,13 @@
 # Exchange Rates 2.1 Free • Render i Neon
 
-Strona, aplikacja Flutter i widżet Androida odczytują kursy z **https://exchangerates.passionateprogrammers.pl**. Jedna tabela zawiera 31 walut obcych i PLN. Tylko backend kontaktuje się z dostawcą kursów. Zmiana waluty, przeliczenie kwoty, otwarcie wykresu i przycisk „Odśwież” korzystają z zapisanych danych.
+Strona, aplikacja Flutter i widżet Androida odczytują kursy z **https://exchange.passionateprogrammers.pl**. Jedna tabela zawiera 31 walut obcych i PLN. Tylko backend kontaktuje się z dostawcą kursów. Zmiana waluty, przeliczenie kwoty, otwarcie wykresu i przycisk „Odśwież” korzystają z zapisanych danych.
 
 ## Jeśli masz już serwer 2.0
 
 1. Załóż konto [exchangerates.dev Free](https://exchangerates.dev/free-plan), potwierdź e-mail i skopiuj klucz z panelu. Wybierz Free bez karty.
 2. W Render w zakładce **Environment** dodaj `EXCHANGERATES_API_KEY`. Zachowaj `DATABASE_URL` z bazy tego serwera. Nowa wersja ignoruje stare `OXR_APP_ID`. Klucza nie wklejaj do aplikacji, kodu ani repozytorium.
 3. Wgraj zawartość ZIP do repozytorium serwera i wdróż aktualizację. Zachowaj domenę i działający harmonogram. Jeśli nie masz harmonogramu, włącz go według punktu 5. Nie musisz przebudowywać aplikacji 2.0.
-4. Sprawdź [stan usługi](https://exchangerates.passionateprogrammers.pl/health). Pierwsza synchronizacja respektuje godzinę od ostatniej próby wcześniejszej wersji. Do tego czasu nowa wersja nie wystawia bieżącej tabeli z poprzedniego źródła. Archiwalne wykresy i alerty pozostają w tej samej bazie do końca okresu przechowywania. Jeśli chcesz zacząć z pustą historią, użyj osobnej bazy.
+4. Sprawdź [stan usługi](https://exchange.passionateprogrammers.pl/health). Pierwsza synchronizacja respektuje godzinę od ostatniej próby wcześniejszej wersji. Do tego czasu nowa wersja nie wystawia bieżącej tabeli z poprzedniego źródła. Archiwalne wykresy i alerty pozostają w tej samej bazie do końca okresu przechowywania. Jeśli chcesz zacząć z pustą historią, użyj osobnej bazy.
 
 ## 1. Przygotuj bazę
 
@@ -50,8 +50,8 @@ Serwer używa wyłącznie **exchangerates.dev**. Nie łączy się z API NBP ani 
 
 ## 4. Podłącz domenę
 
-1. W Render otwórz **Settings → Custom Domains**. Jeżeli domeny nie dodał Blueprint, dodaj `exchangerates.passionateprogrammers.pl`.
-2. W strefie DNS `passionateprogrammers.pl` ustaw rekord **CNAME** dla nazwy **exchangerates**. Celem jest dokładna nazwa hosta Twojej usługi skopiowana z Render, np. `nazwa-uslugi.onrender.com`. Pomiń protokół i ścieżkę. Sprawdź ewentualne konflikty rekordów tylko dla tej subdomeny.
+1. W Render otwórz **Settings → Custom Domains**. Jeżeli domeny nie dodał Blueprint, dodaj `exchange.passionateprogrammers.pl`.
+2. W strefie DNS `passionateprogrammers.pl` ustaw rekord **CNAME** dla nazwy **exchange**. Celem jest dokładna nazwa hosta Twojej usługi skopiowana z Render, np. `nazwa-uslugi.onrender.com`. Pomiń protokół i ścieżkę. Sprawdź ewentualne konflikty rekordów tylko dla tej subdomeny.
 3. Kliknij **Verify** w Render i poczekaj na działający HTTPS. Aplikacja oraz widżet mają ten adres wpisany na stałe.
 
 ## 5. Włącz godzinowe sprawdzanie na Render Free
@@ -59,14 +59,14 @@ Serwer używa wyłącznie **exchangerates.dev**. Nie łączy się z API NBP ani 
 Darmowa usługa [zasypia po 15 minutach bez ruchu](https://render.com/docs/free). W uśpionym procesie zegar Node nie działa. Zastosuj **jeden** z poniższych sposobów.
 
 - **GitHub Actions**. W repozytorium wybierz **Settings → Secrets and variables → Actions → Variables → New repository variable**. Nadaj zmiennej nazwę `FX_SCHEDULER` i wartość `true`. Włącz Actions i sprawdź obecność pliku `.github/workflows/hourly.yml` na głównej gałęzi. Po uruchomieniu domeny wybierz **Actions → Exchange Rates – godzinowe sprawdzenie → Run workflow**. Harmonogram o 17. minucie każdej godziny wybudza serwer i sprawdza jego odpowiedź. Nie przechowuje klucza API ani danych Neon. [GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) może opóźniać zadania lub w publicznym repozytorium wyłączyć je po 60 dniach bez aktywności. Uwzględnij limit minut swojego planu.
-- **Zewnętrzny harmonogram**, np. [cron-job.org](https://cron-job.org/en/faq/). Ustaw GET na `https://exchangerates.passionateprogrammers.pl/ping` raz na godzinę, np. o minucie 17. Nie podawaj żadnego hasła. Pierwsze żądanie może przekroczyć czas oczekiwania usługi monitorującej. Wynik pobierania weryfikuj przez `/health`.
+- **Zewnętrzny harmonogram**, np. [cron-job.org](https://cron-job.org/en/faq/). Ustaw GET na `https://exchange.passionateprogrammers.pl/ping` raz na godzinę, np. o minucie 17. Nie podawaj żadnego hasła. Pierwsze żądanie może przekroczyć czas oczekiwania usługi monitorującej. Wynik pobierania weryfikuj przez `/health`.
 - **Stale działająca instancja Render**. Wystarczy wbudowany harmonogram. Zostaw `FX_SCHEDULER` wyłączone.
 
 Gdy serwer się uruchamia, sprawdza termin ostatniej próby. Jeśli minęła godzina, aktualizuje kursy. W przeciwnym razie ustawia zegar na pozostały czas. Przy spóźnionym włączeniu nie odtwarza pominiętych godzin. Harmonogram na darmowym hostingu nie gwarantuje synchronizacji co do minuty. Render rozlicza godziny darmowych usług łącznie w obrębie workspace. Przy innych działających projektach sprawdź wykorzystanie limitu.
 
 ## 6. Sprawdź wdrożenie
 
-Otwórz [stan serwera](https://exchangerates.passionateprogrammers.pl/health). Prawidłowy wynik ma `ok: true`, `database: "postgresql"`, `currencyCount: 32`, `fetchIntervalMs: 3600000`. Po pierwszym udanym pobraniu pola `provider` i `source` powinny wskazywać `exchangerates.dev`.
+Otwórz [stan serwera](https://exchange.passionateprogrammers.pl/health). Prawidłowy wynik ma `ok: true`, `database: "postgresql"`, `currencyCount: 32`, `fetchIntervalMs: 3600000`. Po pierwszym udanym pobraniu pola `provider` i `source` powinny wskazywać `exchangerates.dev`.
 
 W zakładce **Serwer** widać datę notowania, czas pobrania i następny termin. Kilka odświeżeń strony w tej samej godzinie powinno pozostawić `lastAttemptAt` bez zmian. Po następnym cyklu zweryfikuj, że wzrosło również `lastFetchedAt`. Znaczniki czasu w API są podane w milisekundach od epoki Unix.
 

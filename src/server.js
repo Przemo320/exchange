@@ -73,7 +73,7 @@ export function createServer({
       'X-Content-Type-Options': 'nosniff',
       ...(cors
         ? {
-            'Access-Control-Allow-Origin': 'https://exchangerates.passionateprogrammers.pl',
+            'Access-Control-Allow-Origin': 'https://exchange.passionateprogrammers.pl',
             'Access-Control-Allow-Methods': 'GET, OPTIONS',
             'Access-Control-Allow-Headers': 'Content-Type',
           }
@@ -90,7 +90,7 @@ export function createServer({
 
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
-          'Access-Control-Allow-Origin': 'https://exchangerates.passionateprogrammers.pl',
+          'Access-Control-Allow-Origin': 'https://exchange.passionateprogrammers.pl',
           'Access-Control-Allow-Methods': 'GET, OPTIONS',
           'Access-Control-Allow-Headers': 'Content-Type',
         });

@@ -14,7 +14,7 @@ jobs:
         shell: bash
         run: |
           set -eu
-          url='https://exchangerates.passionateprogrammers.pl/health'
+          url='https://exchange.passionateprogrammers.pl/health'
           # Tylko własny serwer. Po wybudzeniu sprawdza blokadę w PostgreSQL.
           for attempt in 1 2 3; do
             if curl --fail --silent --show-error --max-time 95 "$url" -o health.json &&

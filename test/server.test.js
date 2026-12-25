@@ -10,6 +10,7 @@ import { HOUR, fetchLatestRates, parseLive } from '../src/rates.js';
 import { getFcmStatus } from '../src/fcm.js';
 import { createStore } from '../src/store.js';
 import { createServer, createSyncController } from '../src/server.js';
+import { publicOrigin, startSelfPing } from '../src/hosting.js';
 
 const start = Date.UTC(2026, 11, 18, 12);
 const key = 'example-key-for-tests';
@@ -162,7 +163,7 @@ test('30 simultaneous requests, public reads and admin calls never bypass a full
   assert.equal((await get('/api/history/XXX')).status,400);
   assert.equal((await get('/.env')).status,404);
   assert.equal(await (await get('/ping')).text(), 'OK');
-  for(const path of ['/','/flags/EUR.png','/app.js','/style.css','/icon.webp'])
+  for(const path of ['/','/flags/EUR.png','/app.js','/style.css','/icon.webp','/icon.png'])
     assert.equal((await get(path,{method:'HEAD'})).status,200);
   for(const path of ['/api/rates','/api/alerts','/health','/api/history/PLN?base=EUR']) {
     const res = await get(path);
@@ -458,4 +459,17 @@ test('getFcmStatus safely flags malformed JSON without leaking contents', () => 
   assert.equal(status.ready, false);
   assert.ok(status.error);
   assert.ok(!status.error.includes('invalid-secret-xyz'));
+});
+
+test('publicOrigin validates HTTPS URLs and startSelfPing skips disabled/HTTP origins', () => {
+  assert.equal(publicOrigin({}), 'https://exchange.passionateprogrammers.pl');
+  assert.equal(publicOrigin({ PUBLIC_URL: 'https://exchange.example.com/' }), 'https://exchange.example.com');
+  assert.throws(() => publicOrigin({ PUBLIC_URL: 'http://exchange.example.com' }));
+  assert.throws(() => publicOrigin({ PUBLIC_URL: 'https://exchange.example.com/sub' }));
+  let calls = 0;
+  const stopHttp = startSelfPing('http://localhost:3000', { SELF_PING: 'true' }, async () => { calls++; });
+  const stopOff = startSelfPing('https://exchange.passionateprogrammers.pl', { SELF_PING: 'false' }, async () => { calls++; });
+  stopHttp();
+  stopOff();
+  assert.equal(calls, 0);
 });

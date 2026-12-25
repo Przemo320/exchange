@@ -8,11 +8,11 @@
   --field-edge:#3f3f3f;
   --fg:#fafafa;
   --muted:#a6a6a6;
-  --accent:#fed700;
-  --accent-hover:#ffe45c;
-  --accent-soft:#222210;
+  --accent:#fdaf01;
+  --accent-hover:#ffc233;
+  --accent-soft:#2b2109;
   --accent-ink:#121212;
-  --accent-border:#5c4e12;
+  --accent-border:#694a0a;
   --gold:var(--accent);
   --soft:var(--accent-soft);
   --up:#62dfa7;
@@ -87,9 +87,9 @@ h2>i svg{width:21px;height:21px}
   white-space:nowrap;
 }
 .brand img{
-  width:52px;
-  height:52px;
-  margin:-4px 0 -4px -5px;
+  width:44px;
+  height:44px;
+  border-radius:12px;
   flex:none;
 }
 .tabs{gap:6px}
@@ -141,7 +141,7 @@ h2>i svg{width:21px;height:21px}
 #status.ok::before{box-shadow:0 0 0 4px #62dfa71f}
 #status.stale,#warning{color:var(--accent)}
 #status.stale:hover{color:var(--accent-hover)}
-#status.stale::before{box-shadow:0 0 0 4px #fed7001f}
+#status.stale::before{box-shadow:0 0 0 4px #fdaf011f}
 
 /* Main layout & page heading */
 main{padding:38px 0 42px;flex:1}
@@ -632,7 +632,7 @@ dd{margin-left:auto;font-weight:650;text-align:right;overflow-wrap:anywhere}
   .bar,main,.site-footer{width:calc(100% - 30px)}
   .bar{min-height:auto;flex-wrap:wrap;padding:14px 0;gap:12px}
   .brand{font-size:19px;gap:8px}
-  .brand img{width:46px;height:46px;margin:-4px 0 -4px -4px}
+  .brand img{width:38px;height:38px;border-radius:11px}
   #status{margin-left:0;padding:7px 10px;font-size:12.5px}
   #status::after{display:none}
   .tabs{order:3;width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}

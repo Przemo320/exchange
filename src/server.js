@@ -9,8 +9,10 @@ export { createSyncController } from './sync.js';
 import { getFcmStatus, initFcm, isFcmConfigured, sendTestCurrencyPush } from './fcm.js';
 import { createAdminAuth, readJsonBody } from './admin.js';
 import { createStore } from './store.js';
+import { publicOrigin, startSelfPing } from './hosting.js';
 
 const STATIC_FILES = new Map([
+  ['/icon.png', ['image/png', '/icon.png']],
   ['/icon.webp', ['image/webp', '/icon.webp']],
   ...TRACKED_CURRENCIES.map(code => [`/flags/${code}.png`, ['image/png', `/flags/${code}.png`]]),
   ['/', ['text/html; charset=utf-8', '/index.html']],
@@ -34,7 +36,7 @@ async function serveStatic(req, res, pathname) {
     res.writeHead(200, {
       'Content-Type': contentType,
       'Content-Length': size,
-      'Cache-Control': rel.startsWith('/flags/') || rel.endsWith('.webp')
+      'Cache-Control': rel.startsWith('/flags/') || rel.endsWith('.webp') || rel.endsWith('.png')
         ? 'public, max-age=86400' : 'no-cache',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
@@ -324,10 +326,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const sync = createSyncController({ store });
   const server = createServer({ store, sync });
   const stop = startScheduler(sync);
+  let stopPing = () => {};
+  const origin = publicOrigin(process.env);
   server.listen(Number(process.env.PORT || 3000), '0.0.0.0', () => {
     console.log('Exchange Rates uruchomiony na porcie', server.address().port);
+    stopPing = startSelfPing(origin);
   });
   const shutdown = () => {
+    stopPing();
     stop();
     server.close(async () => {
       await sync.settled();

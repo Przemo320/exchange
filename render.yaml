@@ -23,3 +23,7 @@ services:
         value: "1.0"
       - key: ALERT_COOLDOWN_MS
         value: "21600000"
+      - key: PUBLIC_URL
+        value: "https://exchange.passionateprogrammers.pl"
+      - key: SELF_PING
+        value: "true"

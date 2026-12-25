@@ -7,11 +7,11 @@
   --field-edge:#3f3f3f;
   --fg:#fafafa;
   --muted:#a6a6a6;
-  --accent:#fed700;
-  --accent-hover:#ffe45c;
-  --accent-soft:#222210;
+  --accent:#fdaf01;
+  --accent-hover:#ffc233;
+  --accent-soft:#2b2109;
   --accent-ink:#121212;
-  --accent-border:#5c4e12;
+  --accent-border:#694a0a;
   --up:#62dfa7;
   --down:#ff8388;
 }
@@ -96,7 +96,7 @@ small,.muted,.field-hint{color:var(--muted)}
   letter-spacing:-.04em;
   white-space:nowrap;
 }
-.brand img{width:52px;height:52px;margin:-4px 0 -4px -5px;flex:none}
+.brand img{width:44px;height:44px;border-radius:12px;flex:none}
 nav{display:flex;align-items:center;gap:6px}
 .site-nav-link{
   display:inline-flex;
@@ -247,7 +247,7 @@ input::placeholder{color:#8f8f8f}
 .heading-meta{display:flex;align-items:center;gap:20px}
 .session-badge{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:650;color:var(--muted)}
 .session-badge .dot{width:8px;height:8px;border-radius:50%;background:var(--up);box-shadow:0 0 0 4px #62dfa71f}
-.session-badge.is-off .dot{background:var(--accent);box-shadow:0 0 0 4px #fed7001f}
+.session-badge.is-off .dot{background:var(--accent);box-shadow:0 0 0 4px #fdaf011f}
 .clock{
   display:flex;
   align-items:center;
@@ -498,7 +498,7 @@ tr:last-child td{border-bottom:0}
   .bar,.dashboard{width:calc(100% - 30px)}
   .bar{min-height:auto;flex-wrap:wrap;padding:14px 0;gap:10px}
   .brand{font-size:19px;gap:8px}
-  .brand img{width:46px;height:46px}
+  .brand img{width:38px;height:38px;border-radius:11px}
   nav{order:3;width:100%;display:grid;grid-template-columns:1fr 1fr}
   .site-nav-link{justify-content:center;padding:10px 8px;font-size:13.5px}
   .login-wrap{grid-template-columns:1fr;max-width:490px;margin:24px auto;gap:18px}
